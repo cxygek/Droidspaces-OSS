@@ -46,6 +46,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.droidspaces.app.R
 import com.droidspaces.app.ui.component.DialogFooterRow
+import com.droidspaces.app.ui.component.ErrorState
+import com.droidspaces.app.ui.component.KernelUnsupportedState
+import com.droidspaces.app.ui.component.RootUnavailableState
 import com.droidspaces.app.ui.component.DsDialog
 import com.droidspaces.app.ui.component.DsDropdown
 import com.droidspaces.app.ui.component.DsTextFieldDefaults
@@ -75,7 +78,30 @@ private const val LEASE_POLL_MS = 300L
  * come and go behind them.
  */
 @Composable
-fun NetworkScreen(modifier: Modifier = Modifier, bottomBarInset: Dp = 0.dp) {
+fun NetworkScreen(
+    modifier: Modifier = Modifier,
+    bottomBarInset: Dp = 0.dp,
+    isRootAvailable: Boolean = true,
+    isBackendAvailable: Boolean = true,
+    isKernelSupported: Boolean = true,
+) {
+    /* Same three gates the Panel uses, in the same order: nothing on this page
+     * works without a root shell, and there is no shell without the backend.
+     * The content composable is skipped entirely while blocked, so its
+     * LaunchedEffect cannot fire root commands on a host that cannot run one. */
+    when {
+        !isRootAvailable ->
+            RootUnavailableState(modifier = modifier.padding(bottom = bottomBarInset))
+        !isBackendAvailable ->
+            ErrorState(modifier = modifier.padding(bottom = bottomBarInset))
+        !isKernelSupported ->
+            KernelUnsupportedState(modifier = modifier.padding(bottom = bottomBarInset))
+        else -> NetworkScreenContent(modifier, bottomBarInset)
+    }
+}
+
+@Composable
+private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: Dp = 0.dp) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 

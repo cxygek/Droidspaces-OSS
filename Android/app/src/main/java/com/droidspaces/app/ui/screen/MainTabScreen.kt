@@ -97,6 +97,7 @@ fun MainTabScreen(
     // Panel can never disagree. Unknown counts as supported until the probe lands.
     val caps by HostCapabilities.state.collectAsState()
     val isKernelSupported = caps?.requirementsMet != false
+    val isRootAvailable = appStateViewModel.isRootAvailable
     val selectedTab = tabs[pagerState.currentPage]
 
     // Jump to the tab requested by a launcher shortcut, then clear the request.
@@ -177,6 +178,10 @@ fun MainTabScreen(
 
     // UI state from ViewModels
     val isBackendAvailable = appStateViewModel.isBackendAvailable
+    /* The Network tab drives iptables and ip over a root shell, so it needs the
+     * same three things the Panel does. Disabling the bar entry is what stops a
+     * tap; swiping there still lands on the matching blocked state. */
+    val isNetworkAvailable = isRootAvailable && isBackendAvailable && isKernelSupported
     // Only show checking on initial load when we don't have cached status
     val isChecking = !appStateViewModel.hasCompletedInitialCheck && stableDroidspacesStatus == null
     val containerCount = containerViewModel.containerCount
@@ -337,7 +342,10 @@ fun MainTabScreen(
                         PullToRefreshWrapper(onRefresh = { performRefresh(TabItem.Network) }) {
                             NetworkScreen(
                                 modifier = Modifier.fillMaxSize(),
-                                bottomBarInset = bottomBarHeight
+                                bottomBarInset = bottomBarHeight,
+                                isRootAvailable = isRootAvailable,
+                                isBackendAvailable = isBackendAvailable,
+                                isKernelSupported = isKernelSupported
                             )
                         }
                     }
@@ -372,7 +380,8 @@ fun MainTabScreen(
                             pagerState.scrollToPage(tabs.indexOf(tab))
                         }
                         expandedContainerName = null
-                    }
+                    },
+                    disabledTabs = if (isNetworkAvailable) emptySet() else setOf(TabItem.Network)
                 )
             }
         }
@@ -528,7 +537,8 @@ private fun CountCard(icon: ImageVector, tint: Color, count: Int, label: String,
 @Composable
 private fun MainBottomBar(
     selectedTab: TabItem,
-    onTabSelected: (TabItem) -> Unit
+    onTabSelected: (TabItem) -> Unit,
+    disabledTabs: Set<TabItem> = emptySet(),
 ) {
     val context = LocalContext.current
     val tabs = TabItem.entries
@@ -580,13 +590,19 @@ private fun MainBottomBar(
                 ) {
                     tabs.forEach { tab ->
                         val isSelected = selectedTab == tab
+                        val isDisabled = tab in disabledTabs
                         val contentColor by androidx.compose.animation.animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            targetValue = when {
+                                isDisabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            },
                             label = "IconColor"
                         )
 
                         Surface(
                             onClick = { onTabSelected(tab) },
+                            enabled = !isDisabled,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight(),
