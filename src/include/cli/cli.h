@@ -28,7 +28,10 @@ int parse_and_validate_names(const char *optarg, char *out_buf,
 /* Long-only, set by the Android app: the id its terminal tab already uses, so
  * the keeper session and the tab share one name and closing the tab can end
  * exactly that session. Never persisted. */
-#define DS_OPT_SESSION_ID 285
+/* Well above the 2xx block upstream allocates sequentially, so a new upstream
+ * option cannot take the same number and turn the switch into a duplicate
+ * case. */
+#define DS_OPT_SESSION_ID 1000
 /* The id of that one invocation, "" when it was not given. */
 const char *ds_cli_session_id(void);
 

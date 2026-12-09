@@ -19,6 +19,15 @@ cost 1,550 deleted lines and a class of host-root command injection bugs to undo
 [Reuse Inventory](#reuse-inventory) below exists so you never have to guess whether
 something already exists.
 
+## Non-goals
+
+**Hiding Droidspaces from root or integrity detectors is out of scope.** That covers apps
+such as Momo, Native Test, Duck Detector and Play Integrity, and every trace they look for:
+mounts in `mountinfo`, abstract sockets, `/dev/pts` nodes, network interfaces, process
+names. Droidspaces is a container runtime, and LXC and Docker don't hide themselves either.
+Issues and pull requests asking for this are closed without discussion. If you need it,
+keep it in your own fork.
+
 ## Platform Scope
 
 Droidspaces core must work correctly on both Android and Linux. These are not
@@ -158,6 +167,11 @@ release build on every push and pull request. It does **not** check formatting, 
 A release is a tag: `make bump NEW=x.y.z`, commit, then push the tag `vx.y.z`. CI refuses a
 tag that does not match `DS_VERSION`, and publishes the APK, tarball, Debian packages and a
 `SHA256SUMS` file with a changelog of every commit since the previous tag.
+
+To announce it, `python3 scripts/release-post/release_post.py --theme <palette> --style <style>`
+renders the Telegram poster into `output/release-post/`, in any of the app's `ThemePalette`s and
+three styles (`cookies`, `rack`, `shapes`, or `all` of either). It reads the version, the logo
+and the palettes from the tree, so it needs no edits between releases.
 
 ## Code Style
 

@@ -192,6 +192,13 @@ int ds_config_load_file(FILE *f, struct ds_config *cfg) {
         cfg->pids_limit = v;
       else
         ds_warn("config: ignoring invalid pids_limit '%s'", val);
+    } else if (strcmp(key, "cpuset_cpus") == 0) {
+      if (ds_valid_cpu_list(val))
+        safe_strncpy(cfg->cpuset_cpus, val, sizeof(cfg->cpuset_cpus));
+      else
+        ds_warn("config: ignoring cpuset_cpus '%s', expected CPU numbers and "
+                "ranges under %d characters",
+                val, DS_CPUSET_LEN);
     } else if (strcmp(key, "privileged") == 0) {
       if (parse_privileged(val, cfg) < 0)
         ds_warn("config: privileged mode off until the tag is fixed");
@@ -210,8 +217,13 @@ int ds_config_load_file(FILE *f, struct ds_config *cfg) {
       cfg->foreground = parse_bool(val);
     } else if (strcmp(key, "pidfile") == 0) {
     } else if (strcmp(key, "env_file") == 0) {
-      if (strstr(val, "..") ||
-          (val[0] == '/' && !is_subpath(get_workspace_dir(), val))) {
+      /* Any path, as with -E: whoever writes this file can already bind the
+       * host's / into the container, so a workspace-only rule guarded
+       * nothing and only made a -E file outside it vanish after one start. */
+      if (!validate_bind_destination(val)) {
+        ds_warn("config: ignoring env_file '%s': it must be an absolute path "
+                "with no '.' or '..'",
+                val);
         continue;
       }
       safe_strncpy(cfg->env_file, val, sizeof(cfg->env_file));
