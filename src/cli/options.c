@@ -275,7 +275,8 @@ void ds_report_bad_option(char **argv, const char *prog) {
 /* Every command main dispatches. A new one goes here and in usage.c. */
 static const char *const commands[] = {
     "start", "stop",  "restart", "enter",   "run",  "info",   "pid", "show",
-    "scan",  "check", "help",    "version", "mode", "daemon", NULL};
+    "scan",  "check", "help",    "version", "mode", "daemon", "session",
+    "net",   NULL};
 
 /* 0 for a known command. Otherwise one line naming the closest real one, or
  * where to look, and -1, before anything needs root or the daemon. */
