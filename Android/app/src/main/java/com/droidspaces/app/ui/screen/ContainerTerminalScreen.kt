@@ -381,12 +381,12 @@ fun ContainerTerminalScreen(
                     },
                     navigationIcon = {
                         IconButton(onClick = { exitScreen() }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = context.getString(R.string.back))
                         }
                     },
                     actions = {
                         IconButton(onClick = { pickUserOrOpenRoot() }) {
-                            Icon(Icons.Default.Add, contentDescription = "New tab")
+                            Icon(Icons.Default.Add, contentDescription = context.getString(R.string.terminal_new_tab))
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -435,7 +435,7 @@ fun ContainerTerminalScreen(
                                         ) {
                                             Icon(
                                                 Icons.Default.Close,
-                                                contentDescription = "Close tab",
+                                                contentDescription = context.getString(R.string.terminal_close_tab),
                                                 modifier = Modifier.size(12.dp),
                                                 tint = if (isSelected) MaterialTheme.colorScheme.primary
                                                        else MaterialTheme.colorScheme.onSurfaceVariant

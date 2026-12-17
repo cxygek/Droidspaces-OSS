@@ -109,6 +109,8 @@
     <string name="terminal_keyboard_left">Keyboard Button On The Left</string>
     <string name="terminal_keyboard_left_description">Move the keyboard button to the bottom left corner, for left-handed use</string>
     <string name="terminal_toggle_keyboard">Toggle keyboard</string>
+    <string name="terminal_new_tab">New tab</string>
+    <string name="terminal_close_tab">Close tab</string>
     <string name="terminal_close_tab_title">Close session?</string>
     <string name="terminal_close_tab_message">The shell running in this tab will end.</string>
     <string name="amoled_mode">AMOLED Mode</string>
