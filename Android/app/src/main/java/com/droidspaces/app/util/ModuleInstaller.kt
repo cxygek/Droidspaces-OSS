@@ -2,7 +2,6 @@ package com.droidspaces.app.util
 
 import android.content.Context
 import android.content.res.AssetManager
-import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -15,7 +14,15 @@ object ModuleInstaller {
     // that is how a boot script used to create "/data/local/Droidspaces<CR>".
     private val TEXT_ASSET_EXTENSIONS = setOf("sh", "prop", "rule")
 
-    /** The boot-module assets, staged in cacheDir, installed over a fresh module directory. */
+    // Same filesystem as the module, so the swap is a rename, and outside modules/, where
+    // the root manager would take a leftover for a module.
+    private const val NEW_PATH = "/data/adb/droidspaces.new"
+
+    /**
+     * The boot-module assets, staged in cacheDir. The new module is complete before the old
+     * one goes: an install that is cut off must not leave the phone without one, or no
+     * container starts at the next boot.
+     */
     suspend fun install(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             // The module carries the system/bin symlink, so replacing it removes the link.
@@ -24,12 +31,14 @@ object ModuleInstaller {
             try {
                 staging.deleteRecursively()
                 copyAssetDir(context.assets, "boot-module", staging)
-                val result = Shell.cmd(
-                    "{ rm -rf '$MODULE_PATH' && mkdir -p '$MODULE_PATH' && " +
-                        "cp -arf ${ContainerCommandBuilder.quote(staging.absolutePath)}/* '$MODULE_PATH/' && " +
-                        "chmod 755 '$MODULE_PATH'/*.sh && chmod 644 '$MODULE_PATH'/*.prop '$MODULE_PATH/sepolicy.rule' && " +
-                        "test -f '$MODULE_PATH/module.prop' -a -f '$MODULE_PATH/sepolicy.rule'; } 2>&1"
-                ).exec()
+                val result = Root.change(
+                    "{ rm -rf '$NEW_PATH' && mkdir -p '$NEW_PATH' '${MODULE_PATH.substringBeforeLast('/')}' && " +
+                        "cp -arf ${ContainerCommandBuilder.quote(staging.absolutePath)}/* '$NEW_PATH/' && " +
+                        "chmod 755 '$NEW_PATH'/*.sh && chmod 644 '$NEW_PATH'/*.prop '$NEW_PATH/sepolicy.rule' && " +
+                        "test -f '$NEW_PATH/module.prop' -a -f '$NEW_PATH/sepolicy.rule' && sync && " +
+                        "rm -rf '$MODULE_PATH' && mv '$NEW_PATH' '$MODULE_PATH'; } 2>&1",
+                    BULK_TIMEOUT_MS // sync writes out whatever the whole device has waiting
+                )
                 check(result.isSuccess) { "Module install failed: ${result.errorText()}" }
             } finally {
                 staging.deleteRecursively()

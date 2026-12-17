@@ -118,7 +118,8 @@ fun ContainerCard(
                         text = container.name,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -135,9 +136,9 @@ fun ContainerCard(
                         ContainerStatus.STOPPED -> context.getString(R.string.status_stopped) to MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                     }
 
-                    // The label keeps reporting the state; the dot spins while an operation
-                    // runs. Changing the label would change the pill's width and shove the
-                    // logs button around every time a container starts or stops.
+                    // A spinner stands in for the label while an operation runs. A
+                    // "STARTING" label would change the pill's width and shove the logs
+                    // button around every time a container starts or stops.
                     StatusPill(
                         label = statusText.uppercase(),
                         color = statusColor,
@@ -187,6 +188,7 @@ fun ContainerCard(
             // Options Row, depends only on stable container fields, so build once per container.
             val options = remember(container) {
                 buildList {
+                    if (container.unprivileged) add(context.getString(R.string.unprivileged_option))
                     if (container.disableIPv6) add(context.getString(R.string.ipv6_option))
                     if (container.enableAndroidStorage) add(context.getString(R.string.storage_option))
                     if (container.enableHwAccess) add(context.getString(R.string.hw_option))

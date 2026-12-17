@@ -230,6 +230,7 @@ int main(int argc, char **argv) {
   char temp_r[PATH_MAX] = {0}, temp_i[PATH_MAX] = {0};
   char run_user[256] = {0};
   int run_stdin = 0;
+  int stop_all = 0;
   int opt;
 
   /* 1. Discovery Pass: Capture identity and command without permuting argv.
@@ -237,14 +238,9 @@ int main(int argc, char **argv) {
   while ((opt = getopt_long(argc, argv, "-" DS_OPTSTRING, long_options,
                             NULL)) != -1) {
     if (opt == '?') {
-      /* opterr is 0, so this is the only word the user gets. optopt names a
-       * bad short letter; for a long option it is 0 and optind has moved
-       * past the word. */
-      if (optopt)
-        ds_error("Unknown or incomplete option: -%c", optopt);
-      else
-        ds_error("Unknown or incomplete option: %s", argv[optind - 1]);
-      ret = 1;
+      /* opterr is 0, so this is the only word the user gets */
+      ds_report_bad_option(argv, cfg.prog_name);
+      ret = DS_EXIT_USAGE;
       goto cleanup;
     }
     if (opt == 1) { /* Non-option argument */
@@ -272,9 +268,16 @@ int main(int argc, char **argv) {
       safe_strncpy(run_user, optarg, sizeof(run_user));
     } else if (opt == 280) {
       run_stdin = 1;
-    } else if (opt == 'v') {
+    } else if (opt == 288) {
+      stop_all = 1;
+    } else if (opt == 286) {
       /* Help needs neither root nor the daemon, so it must not reach either */
       print_usage();
+      ret = 0;
+      goto cleanup;
+    } else if (opt == 287) {
+      /* Same as the version command, answered here for the same reason */
+      printf("v%s\n", DS_VERSION);
       ret = 0;
       goto cleanup;
     }
@@ -295,10 +298,22 @@ int main(int argc, char **argv) {
    * with "root required" instead. optind sits past a `--`, so a command
    * after one still counts. */
   if (!discovered_cmd && optind >= argc) {
-    ds_error(C_BOLD "Missing command" C_RESET);
-    ds_log("Run '" C_BOLD "%s help" C_RESET "' for usage information.",
-           cfg.prog_name);
-    ret = 1;
+    ds_error("Missing command. Run '%s help' for usage.", cfg.prog_name);
+    ret = DS_EXIT_USAGE;
+    goto cleanup;
+  }
+  /* A typo must not reach the daemon or the root gate, which would answer
+   * "root required" for a command that does not exist */
+  if (ds_check_command(discovered_cmd ? discovered_cmd : argv[optind],
+                       cfg.prog_name) < 0) {
+    ret = DS_EXIT_USAGE;
+    goto cleanup;
+  }
+  /* --all stands in for the name, and only stop knows what to do with it */
+  if (stop_all && (!discovered_cmd || strcmp(discovered_cmd, "stop") != 0 ||
+                   raw_names[0])) {
+    ds_error("--all goes with 'stop' alone, without --name.");
+    ret = DS_EXIT_USAGE;
     goto cleanup;
   }
   optind = 0; /* Reset for next steps */
@@ -311,12 +326,11 @@ int main(int argc, char **argv) {
   int is_daemon_cmd = (discovered_cmd && strcmp(discovered_cmd, "daemon") == 0);
 
   /*
-   * Commands that do not require root access (docs, help, version) or
+   * Commands that do not require root access (help, version) or
    * must be run locally to avoid recursive loops (mode) are never proxied.
    */
   int is_no_root_cmd =
-      (discovered_cmd && (strcmp(discovered_cmd, "docs") == 0 ||
-                          strcmp(discovered_cmd, "help") == 0 ||
+      (discovered_cmd && (strcmp(discovered_cmd, "help") == 0 ||
                           strcmp(discovered_cmd, "version") == 0 ||
                           strcmp(discovered_cmd, "mode") == 0 ||
                           strcmp(discovered_cmd, "check") == 0));
@@ -394,7 +408,7 @@ int main(int argc, char **argv) {
 
   /* For stateful commands, we absolutely need a container name.
    * If we don't have one by now, try to guess the active container. */
-  if (is_stateful && cfg.container_name[0] == '\0') {
+  if (is_stateful && !stop_all && cfg.container_name[0] == '\0') {
     if (auto_resolve_container_name(&cfg) < 0) {
       ret = 1;
       goto cleanup;
@@ -460,11 +474,6 @@ int main(int argc, char **argv) {
   }
   if (strcmp(cmd, "help") == 0) {
     print_usage();
-    ret = 0;
-    goto cleanup;
-  }
-  if (strcmp(cmd, "docs") == 0) {
-    print_documentation(argv[0]);
     ret = 0;
     goto cleanup;
   }
@@ -578,6 +587,7 @@ int main(int argc, char **argv) {
       ret = 1;
       goto cleanup;
     }
+    ds_unprivileged_fallbacks(&cfg);
     if (check_requirements_hw(cfg.hw_access) < 0) {
       ret = 1;
       goto cleanup;
@@ -590,7 +600,9 @@ int main(int argc, char **argv) {
   }
 
   if (strcmp(cmd, "stop") == 0) {
-    ret = multi ? ds_multi_stop(raw_names) : stop_rootfs(&cfg, 0);
+    ret = stop_all ? stop_all_rootfs()
+          : multi  ? ds_multi_stop(raw_names)
+                   : stop_rootfs(&cfg, 0);
     goto cleanup;
   }
 
@@ -600,6 +612,7 @@ int main(int argc, char **argv) {
       ret = 1;
       goto cleanup;
     }
+    ds_unprivileged_fallbacks(&cfg);
     if (check_requirements_hw(cfg.hw_access) < 0) {
       ret = 1;
       goto cleanup;
@@ -665,10 +678,9 @@ int main(int argc, char **argv) {
     goto cleanup;
   }
 
+  /* ds_check_command let it through, so its list and this chain disagree */
   ds_error("Unknown command: '%s'", cmd);
-  ds_log("Run '" C_BOLD "%s help" C_RESET "' for usage information.",
-         cfg.prog_name);
-  ret = 1;
+  ret = DS_EXIT_USAGE;
 
 cleanup:
   ds_config_free(&cfg);

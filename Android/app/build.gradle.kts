@@ -13,6 +13,13 @@ val gitCommitCount = runCatching {
         .standardOutput.asText.get().trim().toInt()
 }.getOrDefault(0)
 
+// Same string as GIT_REV in the Makefile, so the About row and the backend's
+// help name the same commit, with no -dirty mark for the same reason
+val gitRev = runCatching {
+    providers.exec { commandLine("git", "rev-parse", "--short=12", "HEAD") }
+        .standardOutput.asText.get().trim().ifEmpty { null }
+}.getOrNull() ?: "unknown"
+
 // One version for the app and the backend it ships: DS_VERSION from the C header
 val dsVersionName = Regex("#define\\s+DS_VERSION\\s+\"([^\"]+)\"")
     .find(file("../../src/include/droidspaces.h").readText())?.groupValues?.get(1) ?: "1.0.0"
@@ -38,6 +45,7 @@ android {
         targetSdk = 34
         versionCode = dsVersionCodeVal
         versionName = dsVersionName
+        buildConfigField("String", "GIT_REV", "\"$gitRev\"")
     }
 
     signingConfigs {
@@ -117,12 +125,20 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+
+    // AGP otherwise puts a dependency list, encrypted to Google Play's key, in the
+    // signing block. It differs on every build, so no rebuild could match a
+    // release, and F-Droid's scanner rejects it as a blob only Google can read.
+    dependenciesInfo {
+        includeInApk = false
     }
 }
 
@@ -146,23 +162,28 @@ tasks.register<Copy>("generateBootModule") {
     inputs.property("versionCode", dsVersionCodeVal)
 }
 
-// The backend the APK ships. make is incremental, so an unchanged src/ costs one no-op per arch.
+// The backend and the BusyBox the APK ships. make is incremental, so an unchanged
+// src/ costs one no-op per arch.
 // ARM only: no Android device runs x86, so those two builds would ship bytes nothing can load
 val phoneArches = listOf("aarch64", "armhf")
 val isWindowsHost = System.getProperty("os.name").orEmpty().contains("windows", ignoreCase = true)
+val backendTargets = phoneArches + phoneArches.map { "busybox-$it" }
 val buildBackend = tasks.register<Exec>("buildBackend") {
     workingDir(repo)
     if (isWindowsHost) {
         // Windows has no make or musl toolchain. Run the same make in the
         // default WSL distro; WSL translates this working directory to
         // /mnt/<drive>/..., and the output binaries land back in the repo.
-        commandLine(listOf("wsl.exe", "make") + phoneArches)
+        commandLine(listOf("wsl.exe", "make") + backendTargets)
     } else {
-        commandLine(listOf("make") + phoneArches)
+        commandLine(listOf("make") + backendTargets)
     }
     inputs.dir(repo.dir("src"))
+    inputs.dir(repo.dir("external/busybox"))
     inputs.file(repo.file("Makefile"))
-    outputs.files(phoneArches.map { repo.file("output/droidspaces-$it") })
+    // A commit or a stash changes no source, but the binary prints the commit
+    inputs.property("gitRev", gitRev)
+    outputs.files(phoneArches.flatMap { listOf(repo.file("output/droidspaces-$it"), repo.file("output/busybox-$it")) })
 }
 val backendAssets = tasks.register<Sync>("backendAssets") {
     from(buildBackend)
@@ -228,4 +249,7 @@ dependencies {
 
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // RootExecTest runs on the build machine, its sh standing in for su
+    testImplementation("junit:junit:4.13.2")
 }

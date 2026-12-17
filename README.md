@@ -17,6 +17,7 @@ Droidspaces runs full Linux distributions as containers on a rooted Android phon
 - **Networking that works out of the box.** NAT mode gives every container its own address and internet, with no setup. Gateway mode routes containers through a router container such as OpenWrt, and macvlan puts one straight on your wired LAN.
 - **A desktop on your phone.** Anland or Termux:X11 for the display, VirGL or Qualcomm's Turnip for the GPU, and PulseAudio for sound. The display, VirGL and sound servers start with the container.
 - **Containers inside containers.** Docker and Podman run inside a container, and **Allow Sandboxing** lets rootless Docker and Podman, Flatpak and bwrap build their own sandboxes too.
+- **Root inside does not have to be root outside.** An [unprivileged container](Documentation/Features.md#unprivileged-container) runs in a user namespace, so its root is an ordinary user on the device. Pick it when you install, or convert a container later in the app.
 - **Hardware when you want it.** One toggle gives a container the real `/dev`: GPU, USB and block devices. The same binary runs on Linux for x86_64, aarch64, armhf, x86 and riscv64.
 - **Containers that stay up.** On Android a container can start at boot, before you unlock the phone, and keeps running whether the app is open, closed or uninstalled.
 
@@ -57,9 +58,10 @@ The [Linux installation guide](Documentation/Installation-Linux.md) shows how to
 </table>
 
 > [!WARNING]
-> Droidspaces is a privileged container runtime: a hostile root process inside a container can reach the host.
-> Do not run code you do not trust in a container, and use a normal user with `sudo` for daily work.
-> Hardware access and privileged mode relax the remaining barriers, so turn them on only when you need them.
+> Containers are **privileged** by default: root inside one is root on the device, so a hostile root process can reach the host.
+> Do not run code you do not trust in one, use a normal user with `sudo` for daily work, and turn on Hardware Access or Privileged Mode only when you need them.
+>
+> For code you do not trust, make the container [**unprivileged**](Documentation/Features.md#unprivileged-container): root inside is then an ordinary user on the device. The [security policy](SECURITY.md) says what each type promises.
 
 ## Documentation
 
@@ -78,7 +80,6 @@ Everything below is also on the [documentation site](https://www.droidspaces.org
 | [Anland](Documentation/Anland.md) | A Wayland desktop on Android through the Anland app, for KDE Plasma and other Wayland compositors. |
 | [Recipes](Documentation/Cool-things-you-can-do.md) | A phone as a home server with Tailscale, Docker inside a container, and more. |
 | [Troubleshooting](Documentation/Troubleshooting.md) | Symptoms, causes and fixes. |
-| [NixOS](Documentation/Nix-NixOS.md) | Building and configuring a NixOS container. |
 | [Networking from zero](Documentation/Networking-From-Zero.md) | How the network modes work, from IP addresses up to an OpenWrt gateway. |
 | [Uninstallation](Documentation/Uninstallation.md) | Removing Droidspaces from Android or Linux. |
 
@@ -91,9 +92,10 @@ Questions and help go to the [Telegram discussion group](https://t.me/Droidspace
 ## Credits
 
 - [LXC](https://github.com/lxc/lxc), the architectural inspiration.
-- [BusyBox](https://busybox.net/), the static binary the app uses for extraction and setup ([our build](https://github.com/Droidspaces/busybox-droidspaces), commit d14464f1).
+- [BusyBox](https://busybox.net/), the static binary the app uses for extraction and setup ([our build](https://github.com/Droidspaces/busybox-droidspaces), the `external/busybox` submodule).
 - [ReTerminal](https://github.com/RohitKushvaha01/ReTerminal), [Termux](https://github.com/termux/termux-app) and [LXC-Manager](https://github.com/Container-On-Android/LXC-Manager), the terminal emulator backend.
 - [JetBrains Mono](https://www.jetbrains.com/legalforms/fonts/), the monospace typeface in the app, under the [SIL Open Font License 1.1](https://scripts.sil.org/OFL).
+- [Anthropic](https://www.anthropic.com/), for six months of Claude Ultra through the [Claude for Open Source Program](https://claude.com/contact-sales/claude-for-oss).
 
 ## License
 

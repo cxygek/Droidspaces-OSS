@@ -20,6 +20,7 @@
 #include "droidspaces.h"
 #include <arpa/inet.h>
 #include <grp.h>
+#include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <stddef.h>
@@ -323,11 +324,52 @@ static void daemonize(int foreground) {
   ds_oom_protect();
 }
 
-/* The app sends SIGUSR2 after a live binary swap. New sessions pick the new
- * binary up on their own, so the signal only must not kill the daemon. Not
- * SIG_IGN: that survives execve and would reach every command the daemon
- * runs on a client's behalf. */
-static void sigusr2_handler(int sig) { (void)sig; }
+/* The app sends SIGUSR2 after it replaced the binary on disk. */
+static volatile sig_atomic_t g_updated = 0;
+static void sigusr2_handler(int sig) {
+  (void)sig;
+  g_updated = 1;
+}
+
+/* Without SA_RESTART, which signal() sets: the signal has to end the wait. */
+static void catch_sigusr2(void) {
+  struct sigaction sa = {.sa_handler = sigusr2_handler};
+  sigaction(SIGUSR2, &sa, NULL);
+}
+
+/* Whether the binary on disk starts at all. SIGCHLD, ignored in here, would
+ * leave nothing to wait for, so a session that ends meanwhile is reaped by
+ * hand. A second SIGUSR2 is held back, it would cut the wait short. */
+static int updated_binary_runs(void) {
+  char self[PATH_MAX];
+  safe_strncpy(self, ds_self_path(), sizeof(self));
+  char *probe[] = {self, "version", NULL};
+  sigset_t usr2;
+  sigemptyset(&usr2);
+  sigaddset(&usr2, SIGUSR2);
+  sigprocmask(SIG_BLOCK, &usr2, NULL);
+  signal(SIGCHLD, SIG_DFL);
+  int runs = run_command_quiet(probe) == 0;
+  signal(SIGCHLD, SIG_IGN);
+  while (waitpid(-1, NULL, WNOHANG) > 0)
+    ;
+  sigprocmask(SIG_UNBLOCK, &usr2, NULL);
+  return runs;
+}
+
+/* Every command runs the new binary already, this is for the daemon's own code.
+ * In place, because a daemon started from a Magisk or APatch root shell would
+ * inherit that shell's seccomp filter, while an exec keeps us without one. The
+ * containers and the open sessions are processes of their own and stay. */
+static void reexec_daemon(char **argv) {
+  ds_log("Binary updated, restarting the daemon in place...");
+  /* An exec turns the handler into the default, which kills: a second signal
+   * must find it ignored until the new daemon has its own. */
+  signal(SIGUSR2, SIG_IGN);
+  execv(ds_self_path(), argv);
+  ds_error("Restart failed: %s", strerror(errno));
+  catch_sigusr2();
+}
 
 /*
  * ds_selinux_transition - re-exec into the droidspacesd SELinux domain.
@@ -431,9 +473,14 @@ static void ds_selinux_transition(char **argv) {
 int ds_daemon_run(int foreground, char **argv) {
   ensure_workspace();
 
-  if (ds_daemon_probe()) {
-    ds_error("Daemon is already running (@%s)", DS_SOCK_NAME);
-    return 1;
+  /* After an update the old daemon's socket can outlive it for a moment, in a
+   * session it had just forked. */
+  for (int i = 0; ds_daemon_probe(); i++) {
+    if (i == 10) {
+      ds_error("Daemon is already running (@%s)", DS_SOCK_NAME);
+      return 1;
+    }
+    usleep(50000);
   }
 
   /* Transition into our SELinux domain before daemonizing, so the daemon
@@ -448,7 +495,7 @@ int ds_daemon_run(int foreground, char **argv) {
    * swap of the binary is picked up without restarting the daemon. */
   ds_self_path_pin();
 
-  signal(SIGUSR2, sigusr2_handler);
+  catch_sigusr2();
 
   /* Write PID file so the Android app can signal us.  Create it 0644
    * explicitly rather than trusting the umask: a world-writable pidfile would
@@ -503,7 +550,33 @@ int ds_daemon_run(int foreground, char **argv) {
   fflush(stdout);
   ds_log("Listening on @" DS_SOCK_NAME " (PID %d)", getpid());
 
+  int reexec_due = 0;
   for (;;) {
+    if (g_updated) {
+      g_updated = 0;
+      reexec_due = updated_binary_runs();
+      if (!reexec_due)
+        ds_error("The updated binary does not run, keeping the daemon.");
+    }
+    /* Not while a client waits, the exec would drop it */
+    struct pollfd waiting = {srv, POLLIN, 0};
+    if (reexec_due && poll(&waiting, 1, 0) == 0) {
+      reexec_due = 0;
+      reexec_daemon(argv);
+    }
+
+    /* The signal may only come in while we wait. Right after the look at
+     * g_updated above it would go unseen until the next client, and that one
+     * got the old code. Blocked no longer than this: sessions inherit it. */
+    sigset_t usr2, was;
+    sigemptyset(&usr2);
+    sigaddset(&usr2, SIGUSR2);
+    sigprocmask(SIG_BLOCK, &usr2, &was);
+    int ready = g_updated ? 0 : ppoll(&waiting, 1, NULL, &was);
+    sigprocmask(SIG_SETMASK, &was, NULL);
+    if (ready <= 0)
+      continue;
+
     int conn = accept4(srv, NULL, NULL, SOCK_CLOEXEC);
     if (conn < 0) {
       if (errno == EINTR || errno == EAGAIN)

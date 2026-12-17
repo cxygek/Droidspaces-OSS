@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import java.io.File
+import java.io.IOException
 
 enum class ContainerStatus {
     RUNNING,
@@ -15,8 +16,24 @@ enum class ContainerStatus {
 data class BindMount(
     val src: String,
     val dest: String,
-    val ro: Boolean = false
-)
+    val ro: Boolean = false,
+    /**
+     * Unprivileged only: the folder's owner on the phone is this uid inside (0, its root), in
+     * an idmapped mount where every other owner shows as nobody. Null maps nothing.
+     */
+    val owner: Int? = null
+) {
+    /** The backend's spec, SRC:DEST[:ro][:owner[=UID]] */
+    fun spec(): String = buildString {
+        append(src).append(':').append(dest)
+        if (ro) append(":ro")
+        when (owner) {
+            null -> Unit
+            0 -> append(":owner")
+            else -> append(":owner=").append(owner)
+        }
+    }
+}
 
 data class PortForward(
     val hostPort: String,
@@ -41,6 +58,11 @@ data class ContainerInfo(
     val selinuxPermissive: Boolean = false,
     val allowSandboxing: Boolean = false,
     val volatileMode: Boolean = false,
+    /**
+     * Runs in a user namespace, on a rootfs whose owners are shifted into its id range.
+     * Not a switch: it says what is on disk, and only a conversion of the rootfs changes it.
+     */
+    val unprivileged: Boolean = false,
     val bindMounts: List<BindMount> = emptyList(),
     val dnsServers: String = "",
     val runAtBoot: Boolean = false,
@@ -96,8 +118,9 @@ data class ContainerInfo(
         appendLine("selinux_permissive=${if (selinuxPermissive) "1" else "0"}")
         appendLine("allow_sandboxing=${if (allowSandboxing) "1" else "0"}")
         appendLine("volatile_mode=${if (volatileMode) "1" else "0"}")
+        appendLine("unprivileged=${if (unprivileged) "1" else "0"}")
         if (bindMounts.isNotEmpty()) {
-            appendLine("bind_mounts=${bindMounts.joinToString(",") { "${it.src}:${it.dest}${if (it.ro) ":ro" else ""}" }}")
+            appendLine("bind_mounts=${bindMounts.joinToString(",") { it.spec() }}")
         }
         if (netMode == "nat" && upstreamInterfaces.isNotEmpty()) {
             appendLine("upstream_interfaces=${upstreamInterfaces.joinToString(",")}")
@@ -160,10 +183,6 @@ data class ContainerInfo(
     }
 }
 
-/** What a failed root command said, or its exit code when it said nothing. */
-fun Shell.Result.errorText(): String =
-    (out + err).joinToString("\n").trim().ifEmpty { "Unknown error (exit code: $code)" }
-
 object ContainerManager {
     private const val CONTAINERS_BASE_PATH = Constants.CONTAINERS_BASE_PATH
 
@@ -189,14 +208,18 @@ object ContainerManager {
      * Copy [src] over [dst] as root so a hard reboot leaves the old file or the new one, never
      * an empty one. A plain cp truncates in place, and on f2fs nobarrier mounts the data can sit
      * in page cache for seconds, so a crash dropped container.config (#364).
+     *
+     * The bulk deadline, small as the file is: sync flushes the whole device, and right
+     * after an extraction that is the rootfs just written.
      */
-    fun installFileDurably(src: String, dst: String, mode: String = "644"): Shell.Result {
+    suspend fun installFileDurably(src: String, dst: String, mode: String = "644"): RootResult {
         val q = ContainerCommandBuilder::quote
         val tmp = "$dst.new"
-        return Shell.cmd(
+        return Root.change(
             "{ cp ${q(src)} ${q(tmp)} && chmod $mode ${q(tmp)} && sync && mv -f ${q(tmp)} ${q(dst)} && sync; } 2>&1" +
-                " || { rm -f ${q(tmp)}; false; }"
-        ).exec()
+                " || { rm -f ${q(tmp)}; false; }",
+            BULK_TIMEOUT_MS
+        )
     }
 
     /**
@@ -242,7 +265,7 @@ object ContainerManager {
     }
 
     /** Every non-blank line of a command's output to the logger, stdout as info, stderr as error. */
-    private suspend fun logResult(result: Shell.Result, logger: ViewModelLogger) {
+    private suspend fun logResult(result: RootResult, logger: ViewModelLogger) {
         result.out.forEach { line -> line.trim().takeIf { it.isNotEmpty() }?.let { logger.i(it) } }
         result.err.forEach { line -> line.trim().takeIf { it.isNotEmpty() }?.let { logger.e(it) } }
     }
@@ -269,7 +292,7 @@ object ContainerManager {
             return
         }
 
-        val result = Shell.cmd(ContainerCommandBuilder.buildDeleteCommand(rootfsPath, name == "rootfs.img")).exec()
+        val result = Root.change(ContainerCommandBuilder.buildDeleteCommand(rootfsPath, name == "rootfs.img"), BULK_TIMEOUT_MS)
         logResult(result, logger)
         if (!result.isSuccess) {
             // The volume may simply be unplugged. Say so and carry on: refusing to
@@ -282,7 +305,27 @@ object ContainerManager {
 
         val parent = rootfsPath.substringBeforeLast('/', "")
         if (parent.isNotEmpty()) {
-            Shell.cmd("rmdir ${ContainerCommandBuilder.quote(parent)} 2>/dev/null").exec()
+            Root.change("rmdir ${ContainerCommandBuilder.quote(parent)} 2>/dev/null")
+        }
+    }
+
+    /**
+     * Where [ContainerConverter] notes the direction of a conversion while it runs.
+     * Beside container.config, on the host's side: nothing in the container can write it.
+     */
+    fun conversionMarkerPath(name: String) = "${getContainerDirectory(name)}/.converting"
+
+    /**
+     * The conversion that began on this container and did not finish: true for the way
+     * to unprivileged, false for the way back, null when there is none. Such a container
+     * does not start, and only the same conversion run again gets it out of that.
+     */
+    suspend fun pendingConversion(name: String): Boolean? = withContext(Dispatchers.IO) {
+        val marker = Root.read("cat ${ContainerCommandBuilder.quote(conversionMarkerPath(name))} 2>/dev/null")
+        when (marker.out.firstOrNull()?.trim()) {
+            "up" -> true
+            "down" -> false
+            else -> null
         }
     }
 
@@ -341,14 +384,22 @@ object ContainerManager {
             val useSparseImage = configMap["use_sparse_image"] == "1"
             val sparseImageSizeGB = configMap["sparse_image_size_gb"]?.toIntOrNull()
 
-            // Parse bind mounts: src:dest,src2:dest2
+            // Parse bind mounts: src:dest[:ro][:owner[=UID]], comma-separated
             val bindMounts = configMap["bind_mounts"]?.split(",")?.mapNotNull {
-                val parts = it.split(":", limit = 3)
-                when (parts.size) {
-                    2 -> BindMount(parts[0], parts[1])
-                    3 -> BindMount(parts[0], parts[1], ro = parts[2].trim() == "ro")
-                    else -> null
-                }
+                val parts = it.split(":")
+                if (parts.size < 2) return@mapNotNull null
+                val flags = parts.drop(2).map { f -> f.trim() }
+                BindMount(
+                    parts[0], parts[1],
+                    ro = "ro" in flags,
+                    owner = flags.firstNotNullOfOrNull { f ->
+                        when {
+                            f == "owner" -> 0
+                            f.startsWith("owner=") -> f.substringAfter('=').toIntOrNull()
+                            else -> null
+                        }
+                    }
+                )
             } ?: emptyList()
 
             // Parse upstream interfaces
@@ -390,6 +441,7 @@ object ContainerManager {
                 selinuxPermissive = configMap["selinux_permissive"] == "1",
                 allowSandboxing = (configMap["allow_sandboxing"] ?: configMap["allow_userns"]) == "1",
                 volatileMode = configMap["volatile_mode"] == "1",
+                unprivileged = configMap["unprivileged"] == "1",
                 bindMounts = bindMounts,
                 dnsServers = configMap["dns_servers"] ?: "",
                 runAtBoot = configMap["run_at_boot"] == "1",
@@ -447,9 +499,13 @@ object ContainerManager {
      *  - Checks kill(pid, 0) to confirm the process is alive
      *  - Prints just the PID number or "NONE"
      *  - NEVER calls cleanup_container_resources (safe to call post-start)
+     *
+     * Null when the backend gave no answer in time. That is not "stopped": a caller
+     * that deletes, moves or archives a rootfs on "stopped" must not take it for one.
      */
-    suspend fun checkContainerStatus(containerName: String): Pair<Boolean, Int?> = withContext(Dispatchers.IO) {
-        val result = Shell.cmd("\"${Constants.DROIDSPACES_BINARY_PATH}\" --name=${ContainerCommandBuilder.quote(containerName)} pid 2>/dev/null").exec()
+    suspend fun checkContainerStatus(containerName: String): Pair<Boolean, Int?>? = withContext(Dispatchers.IO) {
+        val result = Root.read("\"${Constants.DROIDSPACES_BINARY_PATH}\" --name=${ContainerCommandBuilder.quote(containerName)} pid 2>/dev/null")
+        if (result.timedOut) return@withContext null
         // "NONE", or no output at all, is the stopped answer.
         val pid = result.out.firstOrNull()?.trim()?.toIntOrNull()
         if (pid != null && pid > 0) Pair(true, pid) else Pair(false, null)
@@ -458,6 +514,9 @@ object ContainerManager {
     /**
      * Get container info by name.
      * Note: name should be the sanitized directory name (spaces replaced with dashes).
+     *
+     * Throws when the config is there but the backend gave no answer about the container:
+     * listing it as stopped would be a guess, so the caller keeps what it shows.
      */
     suspend fun getContainerInfo(name: String): ContainerInfo? = withContext(Dispatchers.IO) {
         val sanitizedName = sanitizeContainerName(name)
@@ -465,6 +524,7 @@ object ContainerManager {
         val config = loadContainerConfig(configPath, sanitizedName) ?: return@withContext null
         // The pidfile is keyed by the real name from the config, not the directory's
         val (running, pid) = checkContainerStatus(config.name)
+            ?: throw IOException("No answer from the backend for ${config.name}")
         config.copy(status = if (running) ContainerStatus.RUNNING else ContainerStatus.STOPPED, pid = pid)
     }
 
@@ -543,7 +603,7 @@ object ContainerManager {
             // Handle .env file
             val envFilePath = "${getContainerDirectory(containerName)}/.env"
             if (newConfig.envFileContent.isNullOrBlank()) {
-                Shell.cmd("rm -f ${ContainerCommandBuilder.quote(envFilePath)}").exec()
+                Root.change("rm -f ${ContainerCommandBuilder.quote(envFilePath)}")
             } else {
                 val tempEnvFile = File("${context.cacheDir}/.env_${sanitizedName}")
                 tempEnvFile.writeText(newConfig.envFileContent + "\n")
@@ -593,7 +653,9 @@ object ContainerManager {
 
             // Step 1: Check if container is running
             logger.i("Step 1: Checking container status...")
-            val isRunning = checkContainerStatus(container.name).first
+            // No answer counts as running: the stop below then decides, and a stop that
+            // fails aborts the uninstall instead of deleting a rootfs that may be in use
+            val isRunning = checkContainerStatus(container.name)?.first ?: true
 
             if (isRunning) {
                 logger.i("Container is currently running. Stopping it first...")
@@ -603,7 +665,7 @@ object ContainerManager {
                 val stopCommand = ContainerCommandBuilder.buildStopCommand(container)
                 logger.i("Executing: $stopCommand")
 
-                val stopResult = Shell.cmd("$stopCommand 2>&1").exec()
+                val stopResult = Root.change("$stopCommand 2>&1", LIFECYCLE_TIMEOUT_MS)
                 logResult(stopResult, logger)
 
                 if (!stopResult.isSuccess) {
@@ -641,7 +703,7 @@ object ContainerManager {
             val deleteCommand = ContainerCommandBuilder.buildDeleteCommand(containerPath, container.useSparseImage)
             logger.i("Executing: $deleteCommand")
 
-            val deleteResult = Shell.cmd(deleteCommand).exec()
+            val deleteResult = Root.change(deleteCommand, BULK_TIMEOUT_MS)
             logResult(deleteResult, logger)
 
             if (!deleteResult.isSuccess) {

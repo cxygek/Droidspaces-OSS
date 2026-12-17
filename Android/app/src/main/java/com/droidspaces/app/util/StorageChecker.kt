@@ -1,6 +1,5 @@
 package com.droidspaces.app.util
 
-import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -65,16 +64,19 @@ object StorageChecker {
      * options, and the longest-prefix match is what makes it correct for a subdirectory:
      * matching the path itself only works when the path is a mount point, which silently
      * reports every nested directory as neither noexec nor read-only.
+     *
+     * [unprivileged] also asks whether that container's root could walk to a rootfs
+     * directory there. An image is mounted under the workspace, so it does not matter to one.
      */
-    suspend fun probe(path: String): StorageTarget = withContext(Dispatchers.IO) {
+    suspend fun probe(path: String, unprivileged: Boolean = false): StorageTarget = withContext(Dispatchers.IO) {
         val target = path.trim().trimEnd('/').ifEmpty { "/" }
 
         // Resolve symlinks and read the mount table in one root round-trip. The marker
         // keeps the resolved path apart from the mount lines even when it contains a space.
-        val result = Shell.cmd(
+        val result = Root.read(
             "cd ${ContainerCommandBuilder.quote(target)} 2>/dev/null && " +
                 "printf 'resolved:%s\\n' \"\$(pwd -P)\"; cat /proc/mounts"
-        ).exec()
+        )
         if (!result.isSuccess || result.out.isEmpty()) {
             return@withContext StorageTarget(
                 target, "unknown", StorageSupport.UNUSABLE,
@@ -98,7 +100,39 @@ object StorageChecker {
         val free = getFreeSpaceGB(probePath)
 
         val (support, reason) = classify(fsType, options)
+        if (support == StorageSupport.FULL && unprivileged) {
+            closedFolder(probePath)?.let {
+                return@withContext StorageTarget(
+                    target, fsType, StorageSupport.IMAGE_ONLY,
+                    "The root of an unprivileged container is an ordinary user on this device and " +
+                        "cannot enter $it, so a rootfs directory cannot live here. A sparse image " +
+                        "works, because it is mounted elsewhere.",
+                    free
+                )
+            }
+        }
         StorageTarget(target, fsType, support, reason, free)
+    }
+
+    /**
+     * The topmost folder on the way to [path] that an unprivileged container's root cannot
+     * enter, or null when the way is clear. The backend refuses to start a container past
+     * one (mapped_root_can_reach), so this is asked before a rootfs is put there.
+     *
+     * That uid owns nothing outside its rootfs, so what "others" may do is the answer.
+     * ponytail: mode bits only, so a folder opened to that uid with an ACL still counts as
+     * closed. Ask as the uid, like the backend, if anyone sets one up.
+     */
+    suspend fun closedFolder(path: String): String? {
+        val quoted = ContainerCommandBuilder.quote(path)
+        val result = Root.read(
+            "p=\$(readlink -f $quoted); [ -n \"\$p\" ] || p=$quoted; closed=; while :; do " +
+                "if [ -e \"\$p\" ]; then case \"\$(stat -c %a \"\$p\")\" in *[1357]) ;; *) closed=\$p ;; esac; fi; " +
+                "case \"\$p\" in /|.) break ;; esac; p=\$(dirname \"\$p\"); done; echo \"closed:\$closed\""
+        )
+        // No answer is not a clear way.
+        val line = result.out.firstOrNull { it.startsWith("closed:") } ?: return path
+        return line.removePrefix("closed:").ifEmpty { null }
     }
 
     // What the filesystem is beats how it happens to be mounted. sysfs is usually mounted
@@ -194,7 +228,7 @@ object StorageChecker {
         val quoted = ContainerCommandBuilder.quote(path)
 
         // Try using stat first (more accurate)
-        val statResult = Shell.cmd("stat -f -c '%a %S' $quoted 2>/dev/null").exec()
+        val statResult = Root.read("stat -f -c '%a %S' $quoted 2>/dev/null")
         if (statResult.isSuccess && statResult.out.isNotEmpty()) {
             val parts = statResult.out[0].trim().split(" ")
             if (parts.size == 2) {
@@ -208,7 +242,7 @@ object StorageChecker {
         }
 
         // Fallback: use busybox df
-        val dfResult = Shell.cmd("$BUSYBOX_PATH df -k $quoted 2>/dev/null | $BUSYBOX_PATH tail -n1 | $BUSYBOX_PATH awk '{print \$4}'").exec()
+        val dfResult = Root.read("$BUSYBOX_PATH df -k $quoted 2>/dev/null | $BUSYBOX_PATH tail -n1 | $BUSYBOX_PATH awk '{print \$4}'")
         if (dfResult.isSuccess && dfResult.out.isNotEmpty()) {
             val freeKB = dfResult.out[0].trim().toLongOrNull()
             if (freeKB != null && freeKB > 0) {

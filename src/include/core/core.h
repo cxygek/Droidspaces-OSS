@@ -15,6 +15,7 @@ int run_command_log(char *const argv[]);
 int ds_reap_child(pid_t pid, int timeout_ms, int *status);
 void ds_oom_protect(void);
 void ds_oom_unprotect(void);
+void ds_reset_signals(void);
 int ds_thread_create(pthread_t *tid, void *(*fn)(void *), void *arg);
 
 /* fdpass.c */
@@ -135,6 +136,7 @@ unsigned long long proc_starttime(pid_t pid);
 const char *proc_stat_field(pid_t pid, int n, char *buf, size_t size);
 pid_t proc_ppid(pid_t pid);
 uid_t proc_uid(pid_t pid);
+int proc_is_container_root(pid_t pid);
 int get_kernel_version(int *major, int *minor);
 int collect_pids(pid_t **pids_out, size_t *count_out);
 int build_proc_root_path(pid_t pid, const char *suffix, char *buf, size_t size);

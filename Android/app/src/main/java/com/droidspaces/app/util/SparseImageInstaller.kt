@@ -1,7 +1,6 @@
 package com.droidspaces.app.util
 
 import android.content.Context
-import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -9,7 +8,7 @@ import kotlinx.coroutines.withContext
 /**
  * Native Kotlin implementation of the Sparse Image Installer.
  * Optimized for stability on Samsung and other devices with strict kernel policies.
- * Uses libsu directly to manage the lifecycle: Truncate -> Format -> Mount -> Extract -> Unmount.
+ * Manages the lifecycle itself: Truncate -> Format -> Mount -> Extract -> Unmount.
  */
 object SparseImageInstaller {
     private const val TAG = "SparseImageInstaller"
@@ -33,6 +32,7 @@ object SparseImageInstaller {
         imgPath: String,
         mountPoint: String,
         sizeGB: Int,
+        unprivileged: Boolean,
         logger: ViewModelLogger
     ) = withContext(Dispatchers.IO) {
         try {
@@ -46,12 +46,12 @@ object SparseImageInstaller {
             runRootCommand(truncateCmd, logger) ?: throw Exception("Failed to create sparse image file")
 
             // Wait for filesystem to settle
-            Shell.cmd("${Constants.BUSYBOX_BINARY_PATH} sync").exec()
+            root("${Constants.BUSYBOX_BINARY_PATH} sync")
             delay(1000)
 
             // 2. Format as ext4
             logger.i("[SPARSE] Formatting sparse image as ext4...")
-            val mkfsCmd = "mkfs.ext4 -F -E lazy_itable_init=0,lazy_journal_init=0 -L droidspaces-rootfs ${quote(imgPath)} || mke2fs -t ext4 -F -E lazy_itable_init=0,lazy_journal_init=0 -L droidspaces-rootfs ${quote(imgPath)}"
+            val mkfsCmd = "mkfs.ext4 -F -E lazy_itable_init=0,lazy_journal_init=0 -L rootfs ${quote(imgPath)} || mke2fs -t ext4 -F -E lazy_itable_init=0,lazy_journal_init=0 -L rootfs ${quote(imgPath)}"
             runRootCommand(mkfsCmd, logger) ?: throw Exception("Failed to format sparse image as ext4")
 
             // 2b. Reclaim reserved blocks (tune2fs -m 0)
@@ -60,9 +60,9 @@ object SparseImageInstaller {
 
             // 2c. Verify with e2fsck
             logger.i("[SPARSE] Verifying filesystem integrity (e2fsck)...")
-            val checkResult = Shell.cmd("e2fsck -fy ${quote(imgPath)}").exec()
+            val checkResult = root("e2fsck -fy ${quote(imgPath)}")
             // e2fsck exit codes: 0 (No Errors), 1 (Corrected), 2 (Reboot suggested - safe for us), 4 (Uncorrected)
-            if (checkResult.code >= 4) {
+            if (checkResult.code >= 4 || checkResult.timedOut) {
                 logger.e("[SPARSE] e2fsck failed with exit code ${checkResult.code}")
                 throw Exception("Filesystem verification failed (e2fsck error ${checkResult.code})")
             }
@@ -70,7 +70,7 @@ object SparseImageInstaller {
 
             // 2d. Settle Delay (Samsung/Kernel 3.18 stability)
             logger.i("[SPARSE] Waiting for filesystem to settle (2.5s)...")
-            Shell.cmd("${Constants.BUSYBOX_BINARY_PATH} sync").exec()
+            root("${Constants.BUSYBOX_BINARY_PATH} sync")
             delay(2500)
 
             // 3. Create Mount Point
@@ -79,11 +79,13 @@ object SparseImageInstaller {
 
             // 3b. Apply correct SELinux context to the image file
             logger.i("[SPARSE] Applying SELinux context (vold_data_file)...")
-            runRootCommand("chcon u:object_r:vold_data_file:s0 ${quote(imgPath)}", logger) ?: throw Exception("Failed to apply SELinux context to image")
+            // An SD card's exFAT keeps no labels, and from there Android mounts the image without one
+            runRootCommand("chcon u:object_r:vold_data_file:s0 ${quote(imgPath)}", logger)
+                ?: logger.w("[SPARSE] The image could not be labelled, trying without")
 
             // 4. Mount Image (Minimal options for Max compatibility)
             logger.i("[SPARSE] Mounting sparse image (Minimal loop,rw)...")
-            val mountOptions = "loop,rw,nodelalloc,noatime,nodiratime,init_itable=0"
+            val mountOptions = "loop,rw,nosuid,nodev,nodelalloc,noatime,nodiratime,init_itable=0"
             val mountCmd = "${Constants.BUSYBOX_BINARY_PATH} mount -t ext4 -o $mountOptions ${quote(imgPath)} ${quote(mountPoint)} || " +
                           "mount -t ext4 -o $mountOptions ${quote(imgPath)} ${quote(mountPoint)}"
 
@@ -92,44 +94,47 @@ object SparseImageInstaller {
             try {
                 // 5. Extract Tarball
                 logger.i("[SPARSE] Extracting tarball to mount point...")
-                val extractCmd = ContainerInstaller.extractCommand(tarball, mountPoint)
-
-                // For extraction, we stream the output to the logger's debug level
-                val extractResult = Shell.cmd(extractCmd).exec()
+                val extractResult = ContainerInstaller.extract(context, tarball, mountPoint)
                 if (!extractResult.isSuccess) {
-                    throw Exception("Tarball extraction failed: ${extractResult.err.joinToString("\n")}")
+                    throw Exception("Tarball extraction failed: ${extractResult.errorText()}")
                 }
                 logger.i("[SPARSE] Extraction completed successfully")
 
                 // 6. Apply Post-Extraction Fixes
                 ContainerInstaller.applyPostExtractionFixes(context, mountPoint, logger)
 
+                // 6b. Owners, while the image is still mounted
+                ContainerInstaller.shiftRootfs(mountPoint, unprivileged, logger)
+
             } finally {
                 // 7. Unmount (Always attempt)
                 logger.i("[SPARSE] Unmounting sparse image...")
-                Shell.cmd("${Constants.BUSYBOX_BINARY_PATH} sync").exec()
+                root("${Constants.BUSYBOX_BINARY_PATH} sync")
                 delay(1000)
 
                 val umountCmd = "${Constants.BUSYBOX_BINARY_PATH} umount -l ${quote(mountPoint)} || umount -l ${quote(mountPoint)}"
-                Shell.cmd(umountCmd).exec()
+                root(umountCmd)
 
                 // Cleanup mount point directory
-                Shell.cmd("rmdir ${quote(mountPoint)}").exec()
+                root("rmdir ${quote(mountPoint)}")
             }
 
         } catch (e: Exception) {
             logger.e("[SPARSE] Error: ${e.message}")
             // Cleanup incomplete image on failure
-            Shell.cmd("rm -f ${quote(imgPath)}").exec()
+            root("rm -f ${quote(imgPath)}")
             throw e
         }
     }
 
+    // Every step here writes a multi-GB image or syncs after one, so each gets the bulk deadline
+    private suspend fun root(cmd: String) = Root.change(cmd, BULK_TIMEOUT_MS)
+
     /**
      * Runs a root command and logs output. Returns result if successful, null otherwise.
      */
-    private suspend fun runRootCommand(cmd: String, logger: ViewModelLogger): Shell.Result? {
-        val result = Shell.cmd(cmd).exec()
+    private suspend fun runRootCommand(cmd: String, logger: ViewModelLogger): RootResult? {
+        val result = root(cmd)
         result.out.forEach { line -> if (line.isNotBlank()) logger.d(line) }
         result.err.forEach { line -> if (line.isNotBlank()) logger.w(line) }
         return if (result.isSuccess) result else null

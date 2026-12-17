@@ -12,8 +12,10 @@ Droidspaces is a container runtime. Two halves:
 - `Android/` is the Compose app that drives that binary over a root shell.
 
 The compiled backend ships inside the APK. Gradle runs `make` for the two phone arches, aarch64
-and armhf, and packages `output/droidspaces-<arch>` as a generated asset, so the APK always
-carries the backend from the tree it was built from.
+and armhf, and packages `output/droidspaces-<arch>` and `output/busybox-<arch>` as generated
+assets, so the APK always carries the backend from the tree it was built from. BusyBox builds
+from the `external/busybox` submodule: clone with `--recurse-submodules`, or run
+`git submodule update --init`.
 
 ## Build
 
@@ -37,8 +39,8 @@ Android app, from `Android/`:
 ./build.sh release     # signed release
 ```
 
-Use the script, not gradle directly. It needs the musl toolchains, because the APK build runs
-`make`. CI runs `make all-tarball`, `scripts/mkdeb.sh`, then gradle, and does not check
+Use the script, not gradle directly. Every build, backend or APK, runs on an amd64 Debian 13
+with `sudo scripts/debian-musl-cross.sh` done once: the APK build runs `make` too. CI runs `make all-tarball`, `scripts/mkdeb.sh`, then gradle, and does not check
 formatting, so `make format` is on you. A pushed `v*` tag that matches `DS_VERSION` publishes
 a release.
 
@@ -178,6 +180,13 @@ page:
   symptom to cause to fix.
 - A fact lives on one page. The others link to it.
 
+The container config form (`ContainerConfigForm.kt`) sets the order of the settings everywhere
+else: `droidspaces --help` (`src/cli/usage.c`), the flag table in `Linux-CLI.md` and the sections
+of `Features.md` list them in the form's groups and row order. The help and the table open with a
+General group (name, rootfs, hostname) the form does not have, and a flag with no row goes at the
+end of its group. A new setting goes into all four at the same place, and moving a row moves it
+in the other three.
+
 Every claim needs a source. Quote labels from `strings.xml`. Take behaviour from the screen code or
 the C source, flags from the option parser, and anything about another project from that
 project's tree at a commit hash. A sentence you cannot source does not go in.
@@ -226,6 +235,10 @@ These are choke points. Bypassing one is a bug, not a shortcut.
 
 - `ContainerCommandBuilder.quote()` in `Android/app/src/main/java/com/droidspaces/app/util/ContainerCommandBuilder.kt`
   wraps every dynamic value that reaches a root shell.
+- `Root` in `Android/app/src/main/java/com/droidspaces/app/util/RootExec.kt` runs every root
+  command that can block or that changes something, each in its own `su` process with a
+  timeout. `Shell.cmd` is libsu's one shared shell, where a command that never returns hangs
+  every root call behind it: only quick reads of host state go there.
 - `ContainerInitManager.isSafeServiceName()` allow-lists service names that came from inside a
   container. It fails closed. So does `ValidationUtils`.
 - `ds_peer_authorized()` in `src/security/peer_auth.c` is the only authorization gate in the tree, and

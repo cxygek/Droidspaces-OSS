@@ -21,8 +21,9 @@ static void drain_fd(int fd, int conn, uint8_t type) {
   char buf[DS_IOBUF];
   int fl = fcntl(fd, F_GETFL);
   fcntl(fd, F_SETFL, fl | O_NONBLOCK);
-  for (;;) {
-    ssize_t n = read(fd, buf, sizeof(buf));
+  ssize_t n;
+  for (size_t got = 0; got < DS_DRAIN_MAX; got += (size_t)n) {
+    n = read(fd, buf, sizeof(buf));
     if (n <= 0)
       break;
     ds_send_frame(conn, type, buf, (uint32_t)n);
@@ -38,13 +39,24 @@ static void close_pipe(int p[2]) {
   p[0] = p[1] = -1;
 }
 
+/* The client is gone, so its command goes with it: the whole process group,
+ * not child alone. For run, child only relays the exit status of a command two
+ * forks below it, which lived on in the container with nobody to read it (in
+ * a frozen container it ran at the thaw, long after the caller gave up). The
+ * monitor that a start forks is in a session of its own and never sees this.
+ * A child signalled before it made its group has forked nothing yet. */
+static void end_child(pid_t child, int sig) {
+  if (kill(-child, sig) < 0)
+    end_child(child, sig);
+}
+
 /* 0 when the child is known to be gone, with *status filled in. A child that
  * outlives the timeout gets SIGKILL; an already reaped pid is not an error. */
 static void stop_child(pid_t child, int master, int *status) {
   if (master >= 0)
     close(master);
   if (ds_reap_child(child, 2000, status) < 0) {
-    kill(child, SIGKILL);
+    end_child(child, SIGKILL);
     if (waitpid(child, status, 0) < 0)
       *status = 0;
   }
@@ -92,6 +104,9 @@ static int spawn_pty_child(ds_req_t *r, int *master_out, pid_t *child_out) {
      * daemon's 022. */
     if (r->flags & REQ_FLAG_UMASK)
       umask((r->flags >> REQ_UMASK_SHIFT) & 0777);
+    /* Our SIGPIPE and SIGHUP ignores are ours, and so is whatever our launcher
+     * left ignored or blocked. None of it is the client's. */
+    ds_reset_signals();
     /* Prevent the spawned child from proxying back to the daemon */
     setenv("DS_NO_PROXY", "1", 1);
     reexec(av);
@@ -175,6 +190,9 @@ static void handle_session_inner(int conn, ds_req_t *r) {
 
     if (child == 0) {
       close(conn);
+      /* A group of its own for end_child(), which the pty child gets from
+       * its setsid(). A group is all that takes, so no new session here. */
+      setpgid(0, 0);
       close(out[0]);
       close(err[0]);
       int dn = in[0] >= 0 ? in[0] : open("/dev/null", O_RDWR);
@@ -191,6 +209,9 @@ static void handle_session_inner(int conn, ds_req_t *r) {
       close(err[1]);
       if (r->flags & REQ_FLAG_UMASK)
         umask((r->flags >> REQ_UMASK_SHIFT) & 0777);
+      /* Our SIGPIPE and SIGHUP ignores are ours, and so is whatever our
+       * launcher left ignored or blocked. None of it is the client's. */
+      ds_reset_signals();
       setenv("DS_NO_PROXY", "1", 1);
       reexec(av);
     }
@@ -206,8 +227,7 @@ static void handle_session_inner(int conn, ds_req_t *r) {
       close_pipe(err);
       close_pipe(in);
     }
-    kill(child, SIGTERM);
-    waitpid(child, NULL, 0);
+    end_child(child, SIGTERM);
     send_exit(conn, 1);
     return;
   }
@@ -441,42 +461,21 @@ static void handle_session_inner(int conn, ds_req_t *r) {
         }
         /* Also service any pending output from master in this iteration. */
         if (is_pty && (events[i].events & EPOLLIN)) {
-          for (;;) {
-            ssize_t n = read(master, buf, sizeof(buf));
-            if (n > 0) {
-              if (ds_send_frame(conn, MSG_OUT, buf, (uint32_t)n) < 0)
-                goto client_gone;
-            } else {
-              if (errno == EINTR)
-                continue;
-              break;
-            }
-          }
+          ssize_t n = read(master, buf, sizeof(buf));
+          if (n > 0 && ds_send_frame(conn, MSG_OUT, buf, (uint32_t)n) < 0)
+            goto client_gone;
         }
       } else {
-        /* this is a read fd from the child */
+        /* this is a read fd from the child. One read per wakeup: a job the
+         * command left printing would keep us in a loop here, and we would
+         * never see the command exit or the client go. */
         if (events[i].events & (EPOLLIN | EPOLLHUP)) {
-          int drained = 0;
-          for (;;) {
-            ssize_t n = read(fd, buf, sizeof(buf));
-            if (n > 0) {
-              uint8_t t = (fd == err[0]) ? MSG_ERR : MSG_OUT;
-              if (ds_send_frame(conn, t, buf, (uint32_t)n) < 0)
-                goto client_gone;
-            } else if (n == 0) {
-              drained = 1;
-              break;
-            } else {
-              if (errno == EINTR)
-                continue;
-              if (errno == EAGAIN)
-                break;
-              drained = 1;
-              break;
-            }
-          }
-
-          if (drained) {
+          ssize_t n = read(fd, buf, sizeof(buf));
+          if (n > 0) {
+            uint8_t t = (fd == err[0]) ? MSG_ERR : MSG_OUT;
+            if (ds_send_frame(conn, t, buf, (uint32_t)n) < 0)
+              goto client_gone;
+          } else if (n == 0 || (errno != EINTR && errno != EAGAIN)) {
             epoll_ctl(epfd, EPOLL_CTL_DEL, fd, NULL);
             close(fd);
             if (fd == master)
@@ -510,7 +509,7 @@ static void handle_session_inner(int conn, ds_req_t *r) {
   if (exit_code == EXIT_PENDING) {
     if (is_pty) {
       if (ds_reap_child(child, 2000, &st) < 0) {
-        kill(child, SIGKILL);
+        end_child(child, SIGKILL);
         waitpid(child, &st, 0);
       }
     } else {
