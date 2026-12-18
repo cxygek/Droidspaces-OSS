@@ -129,7 +129,13 @@
     <string name="upstream_interface_title">上游网络接口（可选）</string>
     <string name="upstream_interface_hint">将网络访问固定到指定接口。留空则自动检测当前活动的上游接口。</string>
     <string name="add_upstream_interface">添加上游网络接口</string>
-    <string name="port_forwarding">端口转发</string>
+    <string name="port_forwarding">端口转发</string>    <string name="forward_summary">容器 %1$d · 规则 %2$d · %3$s</string>
+    <string name="forward_summary_active">全部生效</string>
+    <string name="forward_summary_attention">%1$d 条需处理</string>
+    <string name="forward_summary_off">转发已关闭</string>
+    <string name="forward_group_running">运行中 · %1$d 条</string>
+    <string name="forward_group_stopped">已停止 · %1$d 条</string>
+
     <string name="add_port_forward">添加端口转发</string>
     <string name="error_invalid_range_format">范围格式无效（起始-结束）</string>
     <string name="error_ports_must_be_numbers">端口必须是数字</string>
@@ -676,7 +682,13 @@
     <string name="port_forward_same_port">%1$s，与内部端口一致</string>
     <string name="port_forwarding_intro">手机上通向该容器的端口。</string>
     <string name="network_title">网络</string>
-    <string name="host_lan_title">容器局域网</string>
+    <string name="host_lan_title">容器局域网</string>    <string name="host_lan_state_joined">已接入 · %1$s</string>
+    <string name="host_lan_state_idle">未接入</string>
+    <string name="host_lan_gateway">网关</string>
+    <string name="host_lan_bridge">网桥</string>
+    <string name="host_lan_online">在线</string>
+    <string name="host_lan_static_row_title">静态租约</string>
+
     <string name="host_lan_intro">给手机一个容器局域网的地址，直接用容器 IP 就能访问。</string>
     <string name="host_lan_no_lan">先启动网关容器：目前没有可加入的局域网。</string>
     <string name="host_lan_unknown">正在读取宿主机网络…</string>
@@ -711,7 +723,7 @@
     <string name="autoboot_ip">静态租约 IP</string>
     <string name="autoboot_ip_hint">留空则使用当前地址</string>
     <string name="autoboot_hostname">主机名</string>
-    <string name="autoboot_failed">开机网络设置修改失败。</string>
+    <string name="autoboot_failed">静态网络设置修改失败。</string>
     <string name="autoboot_bad_ip">请填写合法的 IPv4 地址，或留空。</string>
     <string name="autoboot_bad_hostname">主机名只能包含字母、数字和连字符，且首尾不能是连字符。</string>
     <string name="host_lan_static_set">配置静态网络</string>

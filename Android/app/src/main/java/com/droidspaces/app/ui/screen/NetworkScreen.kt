@@ -1,6 +1,10 @@
 package com.droidspaces.app.ui.screen
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,13 +16,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.annotation.StringRes
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +65,7 @@ import com.droidspaces.app.ui.component.DsTextFieldDefaults
 import com.droidspaces.app.util.ForwardState
 import com.droidspaces.app.util.StaticLeaseConfig
 import com.droidspaces.app.util.HostNetworkManager.ReturnRouteState
+import com.droidspaces.app.util.IconUtils
 import com.droidspaces.app.util.ForwardStatus
 import com.droidspaces.app.util.HostForward
 import com.droidspaces.app.util.HostLanStatus
@@ -117,7 +129,6 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<HostForward?>(null) }
     var deleting by remember { mutableStateOf<HostForward?>(null) }
-    var forwardSort by remember { mutableStateOf(ForwardSort.PORT) }
     var chosenBridge by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -220,9 +231,8 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
                     refresh()
                 }
             },
-            entries = sortedForwards(forwards, forwardSort),
-            sort = forwardSort,
-            onSort = { forwardSort = it },
+            entries = forwards,
+            running = running,
             onAdd = { adding = true },
             onDelete = { rule -> deleting = rule },
             onEdit = { rule -> editing = rule },
@@ -323,6 +333,90 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
 }
 
 @Composable
+private fun CardHeader(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    trailing: @Composable () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            modifier = Modifier.size(36.dp),
+            shape = RoundedCornerShape(11.dp),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+            tonalElevation = 0.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+            )
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun OnlinePill() {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(999.dp))
+            )
+            Text(
+                context.getString(R.string.host_lan_online),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+@Composable
+private fun LabeledValue(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        )
+        Text(value, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun HostLanCard(
     status: HostLanStatus?,
     busy: Boolean,
@@ -336,28 +430,26 @@ private fun HostLanCard(
     val context = LocalContext.current
     val joined = status?.joined == true
     val bridges = status?.bridges.orEmpty()
+    val statusLine = when {
+        status == null -> context.getString(R.string.host_lan_unknown)
+        joined && status.bridge.isNotBlank() ->
+            context.getString(R.string.host_lan_state_joined, status.bridge)
+        else -> context.getString(R.string.host_lan_state_idle)
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         tonalElevation = 0.dp
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.Lan,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    context.getString(R.string.host_lan_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CardHeader(
+                icon = Icons.Default.Lan,
+                title = context.getString(R.string.host_lan_title),
+                subtitle = statusLine
+            ) {
                 Switch(
                     checked = joined,
                     onCheckedChange = onToggle,
@@ -365,98 +457,152 @@ private fun HostLanCard(
                 )
             }
 
-            // Which LAN, when there is a choice to make. One bridge needs no
-            // picker; several would otherwise be a silent guess.
-            if (!joined && bridges.size > 1) {
-                val selected = bridges.firstOrNull { it.name == chosen } ?: bridges.first()
-                DsDropdown(
-                    label = context.getString(R.string.host_lan_bridge_label),
-                    selected = selected,
-                    options = bridges,
-                    displayName = { bridgeLabel(context, it) },
-                    onSelect = { onChoose(it.name) },
-                    enabled = !busy
-                )
-            }
-
-            val detail = when {
-                status == null -> context.getString(R.string.host_lan_unknown)
-                joined && status.hasAddress -> buildString {
-                    append(status.ip)
-                    if (status.prefix > 0) append("/").append(status.prefix)
-                    if (status.gateway.isNotBlank() && status.gateway != "0.0.0.0")
-                        append("  ·  ").append(status.gateway)
-                    append("  ·  ").append(status.bridge)
+            when {
+                status == null -> Unit
+                joined && status.hasAddress -> {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                        tonalElevation = 0.dp
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    status.ip,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (status.prefix > 0) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        "/${status.prefix}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.padding(bottom = 3.dp)
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
+                                OnlinePill()
+                            }
+                            Row(Modifier.fillMaxWidth()) {
+                                LabeledValue(
+                                    label = context.getString(R.string.host_lan_gateway),
+                                    value = if (status.gateway.isNotBlank() && status.gateway != "0.0.0.0")
+                                        status.gateway else "—",
+                                    modifier = Modifier.weight(1f)
+                                )
+                                LabeledValue(
+                                    label = context.getString(R.string.host_lan_bridge),
+                                    value = status.bridge.ifBlank { "—" },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                 }
-                joined -> context.getString(R.string.host_lan_waiting)
-                bridges.isEmpty() -> context.getString(R.string.host_lan_no_lan)
-                bridges.size == 1 -> buildString {
-                    append(bridges.first().name)
-                    append("  ·  ")
-                    append(context.getString(R.string.host_lan_members, bridges.first().members))
-                }
-                else -> context.getString(R.string.host_lan_pick)
-            }
-            Text(
-                detail,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (joined && status?.hasAddress == true) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            if (!joined && bridges.isNotEmpty()) {
-                Text(
-                    context.getString(R.string.host_lan_intro),
-                    style = MaterialTheme.typography.bodySmall,
+                joined -> Text(
+                    context.getString(R.string.host_lan_waiting),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                bridges.isEmpty() -> Text(
+                    context.getString(R.string.host_lan_no_lan),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else -> {
+                    if (bridges.size > 1) {
+                        val selected = bridges.firstOrNull { it.name == chosen } ?: bridges.first()
+                        DsDropdown(
+                            label = context.getString(R.string.host_lan_bridge_label),
+                            selected = selected,
+                            options = bridges,
+                            displayName = { bridgeLabel(context, it) },
+                            onSelect = { onChoose(it.name) },
+                            enabled = !busy
+                        )
+                    } else {
+                        Text(
+                            bridgeLabel(context, bridges.first()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        )
+                    }
+                    Text(
+                        context.getString(if (bridges.size > 1) R.string.host_lan_pick else R.string.host_lan_intro),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             val quiet = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-            if (static.staticConfigured) {
-                Text(
-                    context.getString(
-                        R.string.host_lan_static_lease, static.ip,
-                        static.hostname.ifBlank {
-                            context.getString(R.string.host_lan_static_noname)
-                        }
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = quiet
-                )
-                Text(
-                    context.getString(R.string.host_lan_static_route, static.subnet, static.ip),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = quiet
-                )
-            } else {
-                Text(
-                    context.getString(R.string.host_lan_static_off),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = quiet
-                )
-            }
             Surface(
                 onClick = onEditStatic,
                 enabled = !busy && !busyStatic,
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                tonalElevation = 0.dp
             ) {
-                Text(
-                    context.getString(R.string.host_lan_static_set),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Default.Router,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            context.getString(R.string.host_lan_static_row_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (static.staticConfigured) {
+                            Text(
+                                "${static.ip}  ·  ${static.hostname.ifBlank { context.getString(R.string.host_lan_static_noname) }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = quiet,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                context.getString(R.string.host_lan_static_route, static.subnet, static.ip),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                context.getString(R.string.host_lan_static_off),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = quiet
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    )
+                }
             }
         }
     }
 }
 
-/**
- * The forwarding master switch and its explanation, in one card: the switch
- * belongs to the port section the way the LAN switch belongs to its own.
- */
 @Composable
 private fun StaticNetworkDialog(
     initialIp: String,
@@ -533,6 +679,10 @@ private fun StaticNetworkDialog(
     }
 }
 
+/**
+ * The forwarding master switch, rule list and its actions, in one card: the
+ * switch belongs to the port section the way the LAN switch belongs to its own.
+ */
 @Composable
 private fun ForwardingCard(
     enabled: Boolean,
@@ -540,51 +690,50 @@ private fun ForwardingCard(
     routeWarning: Int?,
     onFixRoute: () -> Unit,
     entries: List<ForwardStatus>,
-    sort: ForwardSort,
-    onSort: (ForwardSort) -> Unit,
+    running: List<RunningContainer>,
     onAdd: () -> Unit,
     onDelete: (HostForward) -> Unit,
     onEdit: (HostForward) -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val groups = groupForwards(entries, running)
+    val attention = entries.count { it.state != ForwardState.ACTIVE }
+    val summary = when {
+        entries.isEmpty() -> context.getString(R.string.port_forwards_empty)
+        !enabled -> context.getString(
+            R.string.forward_summary, groups.size, entries.size,
+            context.getString(R.string.forward_summary_off)
+        )
+        attention > 0 -> context.getString(
+            R.string.forward_summary, groups.size, entries.size,
+            context.getString(R.string.forward_summary_attention, attention)
+        )
+        else -> context.getString(
+            R.string.forward_summary, groups.size, entries.size,
+            context.getString(R.string.forward_summary_active)
+        )
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         tonalElevation = 0.dp
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.SwapHoriz,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    context.getString(R.string.port_forwarding),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                // How the list below is ordered, then the way to add to it.
-                SortChip(sort, enabled = entries.size > 1) { onSort(sort.other()) }
-                IconButton(onClick = onAdd, enabled = !busy) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = context.getString(R.string.port_forward_add),
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
+            CardHeader(
+                icon = Icons.Default.SwapHoriz,
+                title = context.getString(R.string.port_forwarding),
+                subtitle = summary
+            ) {
                 Switch(checked = enabled, onCheckedChange = onToggle, enabled = !busy)
             }
             Text(
                 context.getString(R.string.port_forwards_intro),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
             )
             if (!enabled) {
                 Text(
@@ -594,51 +743,80 @@ private fun ForwardingCard(
                 )
             }
             if (enabled && entries.isNotEmpty() && routeWarning != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.2f)),
+                    tonalElevation = 0.dp
                 ) {
-                    Text(
-                        context.getString(routeWarning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        onClick = onFixRoute,
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            context.getString(R.string.forward_route_fix),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        Icon(
+                            Icons.Default.Warning,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.error
                         )
+                        Text(
+                            context.getString(routeWarning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            onClick = onFixRoute,
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                            tonalElevation = 0.dp
+                        ) {
+                            Text(
+                                context.getString(R.string.forward_route_fix),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
 
             when {
-                entries.isEmpty() -> Text(
-                    context.getString(R.string.port_forwards_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                else -> Column(
+                entries.isEmpty() -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = RULE_LIST_MAX_HEIGHT)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    entries.forEach { entry ->
-                        ForwardRow(
-                            entry,
-                            sort = sort,
-                            onDelete = { onDelete(entry.rule) },
-                            onEdit = { onEdit(entry.rule) },
-                        )
+                    Icon(
+                        Icons.Default.SwapHoriz,
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    )
+                    Text(
+                        context.getString(R.string.port_forwards_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    AddForwardButton(enabled = !busy, onClick = onAdd)
+                }
+                else -> {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        AddForwardButton(enabled = !busy, onClick = onAdd)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        groups.forEach { group ->
+                            ForwardGroupBlock(
+                                group = group,
+                                onEdit = onEdit,
+                                onDelete = onDelete
+                            )
+                        }
                     }
                 }
             }
@@ -646,159 +824,254 @@ private fun ForwardingCard(
     }
 }
 
-/** Bounded so a long list scrolls inside the card instead of pushing the page. */
-private val RULE_LIST_MAX_HEIGHT = 300.dp
-
 @Composable
-private fun SortChip(sort: ForwardSort, enabled: Boolean, onClick: () -> Unit) {
+private fun AddForwardButton(enabled: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceContainer
-    ) {
-        Text(
-            context.getString(sort.labelRes),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
-    }
-}
-
-private enum class ForwardSort(@StringRes val labelRes: Int) {
-    PORT(R.string.forward_sort_port),
-    CONTAINER(R.string.forward_sort_container);
-
-    fun other(): ForwardSort = if (this == PORT) CONTAINER else PORT
-}
-
-private fun sortedForwards(entries: List<ForwardStatus>, sort: ForwardSort): List<ForwardStatus> =
-    when (sort) {
-        ForwardSort.PORT -> entries.sortedWith(
-            compareBy({ it.rule.hostPort }, { it.rule.container.lowercase() })
-        )
-        ForwardSort.CONTAINER -> entries.sortedWith(
-            compareBy({ it.rule.container.lowercase() }, { it.rule.hostPort })
-        )
-    }
-
-private fun bridgeLabel(context: android.content.Context, bridge: LanBridge): String =
-    "${bridge.name}  ·  " + context.getString(R.string.host_lan_members, bridge.members)
-
-@Composable
-private fun ForwardRow(
-    entry: ForwardStatus,
-    sort: ForwardSort,
-    onDelete: () -> Unit,
-    onEdit: () -> Unit,
-) {
-    val context = LocalContext.current
-    val rule = entry.rule
-    /* What the list is sorted by is what the eye is scanning for, so that
-     * field leads the row. The note names the service when there is one;
-     * otherwise the other end of the rule keeps the line useful. */
-    val title = when (sort) {
-        ForwardSort.PORT -> rule.hostLabel
-        ForwardSort.CONTAINER -> rule.container
-    }
-    val beside = when {
-        rule.note.isNotBlank() -> rule.note
-        sort == ForwardSort.PORT -> rule.container
-        else -> rule.hostLabel
-    }
-    val (label, color) = when (entry.state) {
-        ForwardState.ACTIVE ->
-            context.getString(R.string.forward_state_active) to MaterialTheme.colorScheme.primary
-        ForwardState.INACTIVE ->
-            context.getString(R.string.forward_state_inactive) to MaterialTheme.colorScheme.error
-        ForwardState.DRIFTED ->
-            context.getString(R.string.forward_state_drifted) to MaterialTheme.colorScheme.error
-        ForwardState.STOPPED ->
-            context.getString(R.string.forward_state_stopped) to
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-    }
-    val secondary = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
         tonalElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Top
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            /* Every line is capped at one line: a port span, a long container
-             * name and a stopped state together used to wrap into a stack of
-             * half-lines that was hard to scan. */
-            Column(
+            Icon(
+                Icons.Default.Add,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                context.getString(R.string.port_forward_add),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    }
+}
+
+/** Rules of one container, in the order the eye scans them: host port ascending. */
+private data class ForwardGroup(
+    val container: String,
+    val ip: String,
+    val running: Boolean,
+    val entries: List<ForwardStatus>,
+)
+
+private fun groupForwards(
+    entries: List<ForwardStatus>,
+    running: List<RunningContainer>,
+): List<ForwardGroup> {
+    val live = running.associateBy { it.name }
+    val byContainer = entries.groupBy { it.rule.container }
+    return byContainer.map { (name, list) ->
+        val liveIp = live[name]?.ip
+        ForwardGroup(
+            container = name,
+            ip = liveIp?.takeIf { it.isNotBlank() } ?: list.first().rule.containerIp,
+            running = live.containsKey(name),
+            entries = list.sortedWith(
+                compareBy(
+                    { it.rule.hostPort },
+                    { if (it.rule.proto == "tcp") 0 else 1 },
+                    { it.rule.containerPort }
+                )
+            )
+        )
+    }.sortedWith(compareBy({ if (it.running) 0 else 1 }, { it.container.lowercase() }))
+}
+
+@Composable
+private fun ForwardGroupBlock(
+    group: ForwardGroup,
+    onEdit: (HostForward) -> Unit,
+    onDelete: (HostForward) -> Unit,
+) {
+    val context = LocalContext.current
+    val stopped = !group.running
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val headerTint = if (stopped) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                     else MaterialTheme.colorScheme.primary
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = IconUtils.getDistroIcon(group.container),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = headerTint
+            )
+            Spacer(Modifier.width(7.dp))
+            Row(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Text(
+                    group.container,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (group.ip.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
                     Text(
-                        title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
-                    Text("·", style = MaterialTheme.typography.bodyMedium, color = secondary)
-                    Text(
-                        beside,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = secondary,
+                        group.ip,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = muted,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    "${rule.hostLabel} → ${rule.targetLabel}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = secondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    "${rule.proto}  ·  ${rule.containerIp}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(label, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
-                Spacer(Modifier.height(4.dp))
-                Row {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = context.getString(R.string.forward_edit),
-                            modifier = Modifier.size(18.dp),
-                            tint = secondary
+            Spacer(Modifier.width(8.dp))
+            Text(
+                context.getString(
+                    if (group.running) R.string.forward_group_running
+                    else R.string.forward_group_stopped,
+                    group.entries.size
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (stopped) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else muted,
+                maxLines = 1
+            )
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+            tonalElevation = 0.dp
+        ) {
+            Column(Modifier.alpha(if (stopped) 0.6f else 1f)) {
+                group.entries.forEachIndexed { index, entry ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 12.dp),
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                         )
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            Icons.Default.Delete,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
+                    ForwardGroupRow(
+                        entry = entry,
+                        showStopped = group.running,
+                        onEdit = { onEdit(entry.rule) },
+                        onDelete = { onDelete(entry.rule) }
+                    )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun ForwardGroupRow(
+    entry: ForwardStatus,
+    showStopped: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val context = LocalContext.current
+    val rule = entry.rule
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+    val stateLabel = when (entry.state) {
+        ForwardState.ACTIVE -> null
+        ForwardState.INACTIVE -> context.getString(R.string.forward_state_inactive)
+        ForwardState.DRIFTED -> context.getString(R.string.forward_state_drifted)
+        ForwardState.STOPPED -> if (showStopped) context.getString(R.string.forward_state_stopped) else null
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    rule.hostLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "→",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+                Text(
+                    rule.containerLabel,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    rule.proto.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = muted,
+                    modifier = Modifier
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+                if (stateLabel != null) {
+                    Text(
+                        stateLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .background(
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                                RoundedCornerShape(999.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (rule.note.isNotBlank()) {
+                Text(
+                    rule.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Default.Edit,
+                contentDescription = context.getString(R.string.forward_edit),
+                modifier = Modifier.size(17.dp),
+                tint = muted
+            )
+        }
+        IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = context.getString(R.string.delete_item, rule.hostLabel),
+                modifier = Modifier.size(17.dp),
+                tint = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
+
+private fun bridgeLabel(context: android.content.Context, bridge: LanBridge): String =
+    "${bridge.name}  ·  " + context.getString(R.string.host_lan_members, bridge.members)
 
 /** Removing a rule rewrites the kernel and the saved file, so ask first. */
 @Composable

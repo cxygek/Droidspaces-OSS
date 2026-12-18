@@ -358,7 +358,13 @@
     <string name="upstream_interface_title">Upstream Interface (Optional)</string>
     <string name="upstream_interface_hint">Pin internet access to specific interface(s). Leave empty to auto-detect the active uplink.</string>
     <string name="add_upstream_interface">Add Upstream Interface</string>
-    <string name="port_forwarding">Port Forwarding</string>
+    <string name="port_forwarding">Port Forwarding</string>    <string name="forward_summary">Containers %1$d · Rules %2$d · %3$s</string>
+    <string name="forward_summary_active">all active</string>
+    <string name="forward_summary_attention">%1$d need attention</string>
+    <string name="forward_summary_off">forwarding off</string>
+    <string name="forward_group_running">Running · %1$d</string>
+    <string name="forward_group_stopped">Stopped · %1$d</string>
+
     <string name="add_port_forward">Add Port Forward</string>
     <string name="error_invalid_range_format">Invalid range format (START-END)</string>
     <string name="error_ports_must_be_numbers">Ports must be numbers</string>
@@ -822,7 +828,13 @@
     <string name="no_interfaces_found">No interfaces found right now.</string>
     <string name="port_forwarding_intro">Ports on the phone that reach into this container.</string>
     <string name="network_title">Network</string>
-    <string name="host_lan_title">Container LAN</string>
+    <string name="host_lan_title">Container LAN</string>    <string name="host_lan_state_joined">Joined · %1$s</string>
+    <string name="host_lan_state_idle">Not joined</string>
+    <string name="host_lan_gateway">Gateway</string>
+    <string name="host_lan_bridge">Bridge</string>
+    <string name="host_lan_online">Online</string>
+    <string name="host_lan_static_row_title">Static lease</string>
+
     <string name="host_lan_intro">Gives the phone an address on the container LAN, so a container IP works from here.</string>
     <string name="host_lan_no_lan">Start a gateway container first; there is no LAN to join yet.</string>
     <string name="host_lan_unknown">Reading the host network…</string>
@@ -857,7 +869,7 @@
     <string name="autoboot_ip">Static lease IP</string>
     <string name="autoboot_ip_hint">Current address when blank</string>
     <string name="autoboot_hostname">Hostname</string>
-    <string name="autoboot_failed">Could not change the boot network settings.</string>
+    <string name="autoboot_failed">Could not change the static network settings.</string>
     <string name="autoboot_bad_ip">Use a valid IPv4 address, or leave it blank.</string>
     <string name="autoboot_bad_hostname">Use letters, digits and hyphens, starting and ending with a letter or digit.</string>
     <string name="host_lan_static_set">Configure static network</string>
