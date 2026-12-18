@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -164,13 +165,14 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
         refresh()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + bottomBarInset),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp + bottomBarInset),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         HostLanCard(
             status = status,
             busy = busyLan,
@@ -233,7 +235,6 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
             },
             entries = forwards,
             running = running,
-            onAdd = { adding = true },
             onDelete = { rule -> deleting = rule },
             onEdit = { rule -> editing = rule },
             onToggle = { want ->
@@ -252,8 +253,19 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
         notice?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
+    }
 
-        Spacer(Modifier.height(12.dp))
+        FloatingActionButton(
+            onClick = { if (!busyForwarding) adding = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 24.dp, bottom = bottomBarInset + 16.dp)
+        ) {
+            Icon(
+                Icons.Default.Add,
+                contentDescription = context.getString(R.string.port_forward_add)
+            )
+        }
     }
 
     if (showStaticDialog) {
@@ -691,7 +703,6 @@ private fun ForwardingCard(
     onFixRoute: () -> Unit,
     entries: List<ForwardStatus>,
     running: List<RunningContainer>,
-    onAdd: () -> Unit,
     onDelete: (HostForward) -> Unit,
     onEdit: (HostForward) -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -803,12 +814,8 @@ private fun ForwardingCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    AddForwardButton(enabled = !busy, onClick = onAdd)
                 }
                 else -> {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        AddForwardButton(enabled = !busy, onClick = onAdd)
-                    }
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         groups.forEach { group ->
                             ForwardGroupBlock(
@@ -820,37 +827,6 @@ private fun ForwardingCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AddForwardButton(enabled: Boolean, onClick: () -> Unit) {
-    val context = LocalContext.current
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-        tonalElevation = 0.dp
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                Icons.Default.Add,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                context.getString(R.string.port_forward_add),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
         }
     }
 }
