@@ -1114,7 +1114,7 @@ private fun ForwardDeleteDialog(
             context.getString(
                 R.string.forward_delete_message,
                 rule.hostLabel,
-                rule.targetLabel
+                "${rule.container}:${rule.containerLabel}"
             ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
