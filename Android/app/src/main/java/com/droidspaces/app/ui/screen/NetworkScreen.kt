@@ -511,6 +511,33 @@ private fun HostLanCard(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            if (static.staticConfigured) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Router,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    )
+                                    Text(
+                                        context.getString(
+                                            R.string.host_lan_static_route,
+                                            static.subnet,
+                                            static.ip
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -585,13 +612,6 @@ private fun HostLanCard(
                                 "${static.ip}  ·  ${static.hostname.ifBlank { context.getString(R.string.host_lan_static_noname) }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = quiet,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                context.getString(R.string.host_lan_static_route, static.subnet, static.ip),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
