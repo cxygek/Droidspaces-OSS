@@ -512,31 +512,15 @@ private fun HostLanCard(
                                 )
                             }
                             if (static.staticConfigured) {
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                                LabeledValue(
+                                    label = context.getString(R.string.host_lan_static_route_label),
+                                    value = context.getString(
+                                        R.string.host_lan_static_route,
+                                        static.subnet,
+                                        static.ip
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Router,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                                    )
-                                    Text(
-                                        context.getString(
-                                            R.string.host_lan_static_route,
-                                            static.subnet,
-                                            static.ip
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
                             }
                         }
                     }

@@ -730,7 +730,8 @@
     <string name="host_lan_static_title">静态网络</string>
     <string name="host_lan_static_clear_hint">给手机保留固定租约，并让网关通过它回到客户端网络。两个字段都留空则撤销。</string>
     <string name="host_lan_static_lease">静态租约 %1$s · %2$s</string>
-    <string name="host_lan_static_route">回程路由 %1$s 经由 %2$s</string>
+    <string name="host_lan_static_route_label">回程路由</string>
+    <string name="host_lan_static_route">%1$s 经由 %2$s</string>
     <string name="host_lan_static_noname">未命名</string>
     <string name="host_lan_static_off">未设置静态租约和回程路由</string>
     <string name="forward_route_no_lan">端口转发依赖容器局域网，当前尚未接入。</string>

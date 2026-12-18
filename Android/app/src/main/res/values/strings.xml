@@ -876,7 +876,8 @@
     <string name="host_lan_static_title">Static network</string>
     <string name="host_lan_static_clear_hint">Give this phone a fixed lease and a route back from the gateway. Clear both fields to remove them.</string>
     <string name="host_lan_static_lease">Static lease %1$s · %2$s</string>
-    <string name="host_lan_static_route">Return route %1$s via %2$s</string>
+    <string name="host_lan_static_route_label">Return route</string>
+    <string name="host_lan_static_route">%1$s via %2$s</string>
     <string name="host_lan_static_noname">unnamed</string>
     <string name="host_lan_static_off">No static lease or return route</string>
     <string name="forward_route_no_lan">Port forwarding needs the container LAN, which is not joined.</string>
