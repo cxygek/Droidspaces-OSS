@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lan
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,7 +52,7 @@ import com.droidspaces.app.ui.component.DsDialog
 import com.droidspaces.app.ui.component.DsDropdown
 import com.droidspaces.app.ui.component.DsTextFieldDefaults
 import com.droidspaces.app.util.ForwardState
-import com.droidspaces.app.util.AutoBootNetwork
+import com.droidspaces.app.util.StaticLeaseConfig
 import com.droidspaces.app.util.HostNetworkManager.ReturnRouteState
 import com.droidspaces.app.util.ForwardStatus
 import com.droidspaces.app.util.HostForward
@@ -110,14 +109,14 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
     var running by remember { mutableStateOf<List<RunningContainer>>(emptyList()) }
     var forwardingOn by remember { mutableStateOf(true) }
     var routeWarning by remember { mutableStateOf<Int?>(null) }
-    var autoBootSettings by remember { mutableStateOf(AutoBootNetwork()) }
-    var busyAutoBoot by remember { mutableStateOf(false) }
+    var staticLease by remember { mutableStateOf(StaticLeaseConfig()) }
     var busyStatic by remember { mutableStateOf(false) }
     var showStaticDialog by remember { mutableStateOf(false) }
     var busyLan by remember { mutableStateOf(false) }
     var busyForwarding by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<HostForward?>(null) }
+    var deleting by remember { mutableStateOf<HostForward?>(null) }
     var forwardSort by remember { mutableStateOf(ForwardSort.PORT) }
     var chosenBridge by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -129,7 +128,7 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
         val lanPrefix = st?.ip?.takeIf { it.isNotBlank() }?.substringBeforeLast('.')?.plus(".")
         running = HostNetworkManager.runningContainers(lanPrefix)
         forwardingOn = HostNetworkManager.forwardingEnabled()
-        autoBootSettings = HostNetworkManager.autoBootConfig()
+        staticLease = HostNetworkManager.staticLeaseConfig()
         forwards = HostNetworkManager.forwardStates(
             HostNetworkManager.listForwards(), running, forwardingOn)
         routeWarning = when (HostNetworkManager.returnRouteState(st, running)) {
@@ -161,27 +160,12 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
             .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + bottomBarInset),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        AutoBootNetworkCard(
-            enabled = autoBootSettings.enabled,
-            busy = busyAutoBoot,
-            onToggle = { want ->
-                scope.launch {
-                    busyAutoBoot = true
-                    notice = null
-                    if (!HostNetworkManager.setAutoBootEnabled(want))
-                        notice = context.getString(R.string.autoboot_failed)
-                    refresh()
-                    busyAutoBoot = false
-                }
-            }
-        )
-
         HostLanCard(
             status = status,
             busy = busyLan,
             busyStatic = busyStatic,
             chosen = chosenBridge,
-            static = autoBootSettings,
+            static = staticLease,
             onChoose = { chosenBridge = it },
             onEditStatic = { showStaticDialog = true },
             onToggle = { want ->
@@ -240,12 +224,7 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
             sort = forwardSort,
             onSort = { forwardSort = it },
             onAdd = { adding = true },
-            onDelete = { rule ->
-                scope.launch {
-                    HostNetworkManager.removeForward(rule)
-                    refresh()
-                }
-            },
+            onDelete = { rule -> deleting = rule },
             onEdit = { rule -> editing = rule },
             onToggle = { want ->
                 scope.launch {
@@ -269,8 +248,8 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
 
     if (showStaticDialog) {
         StaticNetworkDialog(
-            initialIp = autoBootSettings.ip,
-            initialHostname = autoBootSettings.hostname,
+            initialIp = staticLease.ip,
+            initialHostname = staticLease.hostname,
             onDismiss = { showStaticDialog = false },
             onConfirm = { ip, hostname ->
                 showStaticDialog = false
@@ -327,6 +306,20 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
             }
         )
     }
+
+    deleting?.let { rule ->
+        ForwardDeleteDialog(
+            rule = rule,
+            onDismiss = { deleting = null },
+            onConfirm = {
+                deleting = null
+                scope.launch {
+                    HostNetworkManager.removeForward(rule)
+                    refresh()
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -335,7 +328,7 @@ private fun HostLanCard(
     busy: Boolean,
     busyStatic: Boolean,
     chosen: String?,
-    static: AutoBootNetwork,
+    static: StaticLeaseConfig,
     onEditStatic: () -> Unit,
     onChoose: (String) -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -464,45 +457,6 @@ private fun HostLanCard(
  * The forwarding master switch and its explanation, in one card: the switch
  * belongs to the port section the way the LAN switch belongs to its own.
  */
-@Composable
-private fun AutoBootNetworkCard(
-    enabled: Boolean,
-    busy: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    val context = LocalContext.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 0.dp
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.PowerSettingsNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    context.getString(R.string.autoboot_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(checked = enabled, onCheckedChange = onToggle, enabled = !busy)
-            }
-            Text(
-                context.getString(R.string.autoboot_intro),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 @Composable
 private fun StaticNetworkDialog(
     initialIp: String,
@@ -843,6 +797,55 @@ private fun ForwardRow(
                 }
             }
         }
+    }
+}
+
+/** Removing a rule rewrites the kernel and the saved file, so ask first. */
+@Composable
+private fun ForwardDeleteDialog(
+    rule: HostForward,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val context = LocalContext.current
+    DsDialog(
+        onDismiss = onDismiss,
+        borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.3f),
+        footer = {
+            DialogFooterRow(
+                dismissLabel = context.getString(R.string.cancel),
+                confirmLabel = context.getString(R.string.forward_delete_confirm),
+                onDismiss = onDismiss,
+                onConfirm = onConfirm,
+                destructive = true
+            )
+        }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(24.dp)
+            )
+            Text(
+                context.getString(R.string.forward_delete_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(
+            context.getString(
+                R.string.forward_delete_message,
+                rule.hostLabel,
+                rule.targetLabel
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

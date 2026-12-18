@@ -703,10 +703,11 @@
     <string name="port_forward_host_port">手机端口</string>
     <string name="port_forward_container_port">容器端口</string>
     <string name="port_forward_note">备注（可选）</string>
+    <string name="forward_delete_title">删除转发规则？</string>
+    <string name="forward_delete_message">确定删除 %1$s → %2$s 吗？该规则会从已保存列表中移除，并从 iptables 中删除。</string>
+    <string name="forward_delete_confirm">删除</string>
     <string name="forward_edit">编辑规则</string>
     <string name="forward_edit_intro">可以修改端口、目标容器和备注，规则会在内核里替换。</string>
-    <string name="autoboot_title">开机自动应用</string>
-    <string name="autoboot_intro">开机后自动接入容器局域网并恢复端口转发。</string>
     <string name="autoboot_ip">静态租约 IP</string>
     <string name="autoboot_ip_hint">留空则使用当前地址</string>
     <string name="autoboot_hostname">主机名</string>

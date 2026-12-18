@@ -102,9 +102,8 @@ data class RunningContainer(
             address.substringBeforeLast('.') == ip.substringBeforeLast('.')
 }
 
-/** What the boot script and the gateway's static lease agree on. */
-data class AutoBootNetwork(
-    val enabled: Boolean = true,
+/** What the gateway's static lease and return route agree on. */
+data class StaticLeaseConfig(
     val ip: String = "",
     val hostname: String = "",
     val mac: String = "",
@@ -149,7 +148,7 @@ object HostNetworkManager {
     private const val CHAIN_FWD = "DSPF_FWD"
     private const val CHAIN_LOCAL = "DSPF_LOCAL"
     private const val TAG = "dspaces:net"
-    private const val AUTOBOOT_PATH = "${Constants.WORKSPACE_PATH}/Net/autoboot.conf"
+    private const val STATIC_CONF_PATH = "${Constants.WORKSPACE_PATH}/Net/autoboot.conf"
     private const val FORWARDS_PATH = "${Constants.WORKSPACE_PATH}/Net/forwards.conf"
     private const val SWITCH_PATH = "${Constants.WORKSPACE_PATH}/Net/forwarding.conf"
     private const val ROUTE_PATH = "${Constants.WORKSPACE_PATH}/Net/route.conf"
@@ -329,16 +328,15 @@ object HostNetworkManager {
         true
     }.getOrDefault(false)
 
-    suspend fun autoBootConfig(): AutoBootNetwork {
-        val values = readRootFile(AUTOBOOT_PATH)
+    suspend fun staticLeaseConfig(): StaticLeaseConfig {
+        val values = readRootFile(STATIC_CONF_PATH)
             .mapNotNull { line ->
                 val key = line.substringBefore('=', "")
                 if (key.isBlank()) null
                 else key to line.substringAfter('=', "").trim()
             }
             .toMap()
-        return AutoBootNetwork(
-            enabled = values["enabled"] != "0",
+        return StaticLeaseConfig(
             ip = values["ip"].orEmpty(),
             hostname = values["hostname"].orEmpty(),
             mac = values["mac"].orEmpty(),
@@ -387,23 +385,6 @@ object HostNetworkManager {
             ReturnRouteState.MISSING
     }
 
-    /** Only the boot switch. Static lease settings live in the LAN card. */
-    suspend fun setAutoBootEnabled(enabled: Boolean): Boolean = runCatching {
-        val current = autoBootConfig()
-        val saved = buildList {
-            add("enabled=${if (enabled) 1 else 0}")
-            add("ip=${current.ip}")
-            add("hostname=${current.hostname}")
-            add("mac=${current.mac}")
-            add("gateway=${current.gateway}")
-            add("subnet=${current.subnet}")
-        }
-        val ok = writeRootFile(AUTOBOOT_PATH, saved.joinToString("\n"))
-        if (ok)
-            info(if (enabled) "Boot network restore is on." else "Boot network restore is off.")
-        ok
-    }.getOrDefault(false)
-
     /**
      * Make the gateway's DHCP server always hand the host the same address,
      * and give it a route back to the client network. Both fields blank clears
@@ -423,7 +404,7 @@ object HostNetworkManager {
                 return@runCatching false
             }
 
-            val current = autoBootConfig()
+            val current = staticLeaseConfig()
             val hostname = hostnameInput.trim()
             val clear = ipInput.isBlank() && hostname.isBlank()
             val ip = if (clear) "" else ipInput.trim().ifBlank { current.ip.ifBlank { st.ip } }
@@ -474,14 +455,13 @@ object HostNetworkManager {
             }
 
             val saved = buildList {
-                add("enabled=${if (current.enabled) 1 else 0}")
                 add("ip=$ip")
                 add("hostname=$hostname")
                 add("mac=${if (clear) "" else mac}")
                 add("gateway=${if (clear) "" else gateway.name}")
                 add("subnet=${if (clear) "" else subnet}")
             }
-            if (!writeRootFile(AUTOBOOT_PATH, saved.joinToString("\n"))) {
+            if (!writeRootFile(STATIC_CONF_PATH, saved.joinToString("\n"))) {
                 fail("Gateway updated, but the setting could not be saved.")
                 return@runCatching false
             }
