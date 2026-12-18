@@ -164,8 +164,7 @@ tasks.register<Copy>("generateBootModule") {
 
 // The backend and the BusyBox the APK ships. make is incremental, so an unchanged
 // src/ costs one no-op per arch.
-// ARM only: no Android device runs x86, so those two builds would ship bytes nothing can load
-val phoneArches = listOf("aarch64", "armhf")
+val phoneArches = listOf("aarch64", "armhf", "x86_64", "x86")
 val isWindowsHost = System.getProperty("os.name").orEmpty().contains("windows", ignoreCase = true)
 val backendTargets = phoneArches + phoneArches.map { "busybox-$it" }
 val buildBackend = tasks.register<Exec>("buildBackend") {
