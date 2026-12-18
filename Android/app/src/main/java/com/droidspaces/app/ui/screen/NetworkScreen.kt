@@ -278,9 +278,14 @@ private fun NetworkScreenContent(modifier: Modifier = Modifier, bottomBarInset: 
                 scope.launch {
                     busyStatic = true
                     notice = null
-                    if (!HostNetworkManager.setStaticNetwork(ip, hostname))
+                    if (!HostNetworkManager.setStaticNetwork(ip, hostname)) {
                         notice = context.getString(R.string.autoboot_failed)
-                    refresh()
+                        refresh()
+                    } else {
+                        refresh()
+                        HostNetworkManager.syncGatewayRoute(status, running)
+                        refresh()
+                    }
                     busyStatic = false
                 }
             }

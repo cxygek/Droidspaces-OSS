@@ -466,6 +466,13 @@ object HostNetworkManager {
                 return@runCatching false
             }
             info(if (clear) "Static network config cleared." else "Static network config saved.")
+            /* The keeper holds the previous lease for up to half an hour, so
+             * the phone would sit on the old address long after the gateway
+             * moved. Rejoin to take the new one right away. */
+            if (st?.joined == true) {
+                leave()
+                join(st.bridge.takeIf { it.isNotBlank() })
+            }
             true
         }.getOrDefault(false)
 
