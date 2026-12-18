@@ -8,6 +8,7 @@
  */
 
 #include "droidspaces.h"
+#include <ifaddrs.h>
 
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -648,6 +649,52 @@ static uint8_t mask_to_prefix(uint32_t mask_be) {
   return bits;
 }
 
+/* Whether the interface already carries this address. Used by the periodic
+ * reconcile to tell a healthy setup from one a bridge rebuild or a routing
+ * rewrite has taken apart. */
+static int iface_has_addr4(const char *iface, uint32_t ip_be) {
+  struct ifaddrs *list = NULL;
+  if (getifaddrs(&list) != 0)
+    return 0;
+  int found = 0;
+  for (struct ifaddrs *i = list; i; i = i->ifa_next) {
+    if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET ||
+        strcmp(i->ifa_name, iface) != 0)
+      continue;
+    if (((struct sockaddr_in *)i->ifa_addr)->sin_addr.s_addr == ip_be) {
+      found = 1;
+      break;
+    }
+  }
+  freeifaddrs(list);
+  return found;
+}
+
+/* Whether the main table routes the lease's subnet through the interface. The
+ * kernel creates this when the address goes on, but a rewrite of the main
+ * table takes the route and leaves the address behind, which silently cuts
+ * the LAN off. /proc/net/route holds the addresses in host byte order. */
+static int route_has_subnet4(const char *iface, uint32_t net_be,
+                             uint32_t mask_be) {
+  FILE *f = fopen("/proc/net/route", "re");
+  if (!f)
+    return 0;
+  char line[512];
+  int found = 0;
+  while (!found && fgets(line, sizeof(line), f)) {
+    char name[IFNAMSIZ], dst[16], gw[16], flags[16], mask[16];
+    if (sscanf(line, "%15s %15s %15s %15s %*s %*s %*s %15s", name, dst, gw,
+               flags, mask) != 5)
+      continue;
+    if (strcmp(name, iface) != 0)
+      continue;
+    if (strtoul(dst, NULL, 16) == net_be && strtoul(mask, NULL, 16) == mask_be)
+      found = 1;
+  }
+  fclose(f);
+  return found;
+}
+
 /* Put the lease on the interface and make the LAN reachable even while a VPN
  * owns the default route. No default route: the host keeps its own uplink. */
 static int lease_apply(const char *iface, uint32_t ip_be, uint32_t mask_be) {
@@ -661,6 +708,15 @@ static int lease_apply(const char *iface, uint32_t ip_be, uint32_t mask_be) {
   int rc = ds_nl_add_addr4(ctx, iface, ip_be, prefix);
   if (rc < 0 && rc != -EEXIST)
     ds_warn("[NET] Host LAN: cannot add the lease address");
+  /* The prefix route normally comes from the address add, but it is the piece
+   * that can vanish on its own while the address stays. Add it explicitly;
+   * REPLACE makes a healthy one a no-op. */
+  int ifidx = ds_nl_get_ifindex(ctx, iface);
+  if (ifidx > 0) {
+    int rrc = ds_nl_add_route4(ctx, ip_be & mask_be, prefix, 0, ifidx);
+    if (rrc < 0 && rrc != -EEXIST)
+      ds_warn("[NET] Host LAN: cannot add the subnet route");
+  }
   ds_nl_add_rule4(ctx, 0, 0, ip_be & mask_be, prefix, 254 /* main table */,
                   DS_HOSTLAN_RULE_PRIO);
   ds_nl_close(ctx);
@@ -1152,6 +1208,19 @@ void ds_hostlan_reconcile(void) {
   if (link_up(ctx, in.bridge) &&
       (!link_up(ctx, in.iface) || !link_up(ctx, in.peer)))
     links_ensure(ctx, &in);
+
+  /* A bridge rebuild drops the veth with its address and route, and a routing
+   * rewrite can take the prefix route alone. Waiting for the next DHCP renewal
+   * would leave the LAN cut off for up to half an hour, so put the saved lease
+   * back whenever either is missing. Healthy passes change nothing. */
+  struct hostlan_lease lease;
+  if (link_up(ctx, in.iface) && lease_read(&lease) && lease.ip_be &&
+      lease.mask_be) {
+    uint32_t net = lease.ip_be & lease.mask_be;
+    if (!iface_has_addr4(in.iface, lease.ip_be) ||
+        !route_has_subnet4(in.iface, net, lease.mask_be))
+      lease_apply(in.iface, lease.ip_be, lease.mask_be);
+  }
 
   ds_nl_close(ctx);
   if (!keeper_alive())
