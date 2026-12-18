@@ -73,7 +73,7 @@ fun SparseImageConfigScreen(
 
     val destinationUsable = target != null && target?.support != StorageSupport.UNUSABLE
     val directoryModeAllowed = target?.support == StorageSupport.FULL
-    val sizeValid = !useSparseImage || (sizeGB.toIntOrNull()?.let { it in Constants.IMAGE_SIZE_MIN_GB..Constants.IMAGE_SIZE_MAX_GB } == true)
+    val sizeValid = !useSparseImage || (sizeGB.toIntOrNull()?.let { it in 4..512 } == true)
 
     // A volume too small to hold a container is as much a blocker as one that cannot
     // represent it, so it gates Next the same way. Unknown free space is not treated as
@@ -105,7 +105,7 @@ fun SparseImageConfigScreen(
                 onClick = {
                     if (useSparseImage) {
                         val s = sizeGB.toIntOrNull()
-                        if (s != null && s in Constants.IMAGE_SIZE_MIN_GB..Constants.IMAGE_SIZE_MAX_GB) onNext(true, s, storageDir)
+                        if (s != null && s in 4..512) onNext(true, s, storageDir)
                     } else {
                         onNext(false, 8, storageDir)
                     }
@@ -253,8 +253,8 @@ fun SparseImageConfigScreen(
                             sizeError = when {
                                 newValue.isEmpty() -> context.getString(R.string.size_required)
                                 sizeInt == null -> context.getString(R.string.invalid_number)
-                                sizeInt < Constants.IMAGE_SIZE_MIN_GB -> context.getString(R.string.minimum_size_gb, Constants.IMAGE_SIZE_MIN_GB)
-                                sizeInt > Constants.IMAGE_SIZE_MAX_GB -> context.getString(R.string.maximum_size_gb, Constants.IMAGE_SIZE_MAX_GB)
+                                sizeInt < 4 -> context.getString(R.string.minimum_size_4gb)
+                                sizeInt > 512 -> context.getString(R.string.maximum_size_512gb)
                                 else -> null
                             }
                         },
@@ -262,7 +262,7 @@ fun SparseImageConfigScreen(
                         placeholder = { Text(context.getString(R.string.default_size_gb_hint)) },
                         isError = sizeError != null,
                         supportingText = sizeError?.let { { Text(it) } } ?: {
-                            Text(context.getString(R.string.enter_size_between_gb, Constants.IMAGE_SIZE_MIN_GB, Constants.IMAGE_SIZE_MAX_GB))
+                            Text(context.getString(R.string.enter_size_between_4_512_gb))
                         },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
