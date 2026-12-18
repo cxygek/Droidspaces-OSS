@@ -42,7 +42,6 @@ void print_usage(void) {
          "  net status                The host's own membership in a container LAN\n"
          "  net join [bridge]         Plug the host into a container LAN (default ds-lan)\n"
          "  net leave                 Unplug the host from the container LAN\n"
-         "  net forwards              Restore saved port forwards from disk\n"
          "  check                     Check system requirements\n"
          "  help                      Show this help message\n"
          "  version                   Show version information\n"

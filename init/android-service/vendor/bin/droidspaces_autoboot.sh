@@ -121,11 +121,6 @@ else
     else
         log "WARNING: could not join the host LAN at boot"
     fi
-    if "${DROIDSPACE_BINARY}" net forwards; then
-        log "Port forwards restored at boot"
-    else
-        log "WARNING: could not restore port forwards at boot"
-    fi
 fi
 }
 
