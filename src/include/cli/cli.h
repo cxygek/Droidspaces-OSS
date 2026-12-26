@@ -20,7 +20,7 @@ int parse_and_validate_names(const char *optarg, char *out_buf,
 
 /* Every short flag. A letter missing here is rejected as an unknown option
  * even though long_options maps it, so keep the two in sync. */
-#define DS_OPTSTRING "r:i:n:h:d:fHXPISVB:C:E:u:"
+#define DS_OPTSTRING "r:i:n:h:d:fHPISVB:C:E:u:"
 
 /* Long-only, set by the Android app: the id its terminal tab already uses, so
  * the keeper session and the tab share one name and closing the tab can end
